@@ -1,0 +1,8 @@
+[
+  {"expected_code": "UNSUPPORTED_PROTOCOL_VERSION", "message": {"protocol_version": 2, "event": "runtime.start", "timestamp_ns": 1}},
+  {"expected_code": "UNKNOWN_EVENT", "message": {"protocol_version": 1, "event": "runtime.explode", "timestamp_ns": 1}},
+  {"expected_code": "INVALID_MESSAGE", "message": {"protocol_version": 1, "event": "audio.start", "timestamp_ns": 1, "payload": {"source": "speaker"}}},
+  {"expected_code": "INVALID_MESSAGE", "message": {"protocol_version": 1, "event": "runtime.start"}},
+  {"expected_code": "INVALID_MESSAGE", "message": {"protocol_version": 1, "event": "runtime.start", "timestamp_ns": 1, "unexpected": true}},
+  {"expected_code": "INVALID_MESSAGE", "message": {"protocol_version": 1, "event": "audio.chunk", "timestamp_ns": 1}}
+]

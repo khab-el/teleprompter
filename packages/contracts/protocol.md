@@ -1,0 +1,103 @@
+# Runtime ↔ macOS client protocol (v1)
+
+Transport: WebSocket on `ws://127.0.0.1:<dynamic-port>`.
+
+- The runtime binds **only** to loopback (`RuntimeServer` refuses any other host).
+- The macOS app generates a 256-bit random token per runtime process and passes it in the
+  `TELEPROMPTER_RUNTIME_TOKEN` environment variable (never argv). The runtime removes it
+  from its environment after reading.
+- Every connection must send the header `X-Teleprompter-Token: <token>`; otherwise the
+  handshake is rejected with HTTP 401 (constant-time comparison).
+- The runtime prints one JSON line on stdout when listening:
+  `{"event": "runtime.listening", "protocol_version": 1, "port": 54321}`.
+- One active client: a newer authenticated connection replaces the older one (close code 4000).
+  Session state lives in the runtime, not the connection, so a reconnect resumes it
+  (`runtime.ready.payload.active_session`).
+- Size limits: JSON control messages ≤ 64 KiB (`MESSAGE_TOO_LARGE`), binary frames ≤ 44 + 64000 bytes
+  (larger frames close the socket with 1009).
+
+## JSON control messages
+
+Every JSON message (both directions) is an envelope:
+
+```json
+{
+  "protocol_version": 1,
+  "event": "session.start",
+  "session_id": "6f1c2b7e-3d4a-4f5b-9c8d-0e1f2a3b4c5d",
+  "timestamp_ns": 123456789,
+  "payload": {},
+  "error": {"code": "ASR_MODEL_NOT_FOUND", "message": "…", "recoverable": true}
+}
+```
+
+- `session_id` and `payload` are optional; `error` is present only on `runtime.error`.
+- Unknown top-level fields are rejected (`INVALID_MESSAGE`).
+- `timestamp_ns` uses the shared host monotonic clock: `mach_absolute_time` in ns
+  (`clock_gettime_nsec_np(CLOCK_UPTIME_RAW)` in Swift, `time.monotonic_ns()` in Python,
+  CoreMedia host time for ScreenCaptureKit buffers). Timestamps are therefore directly
+  comparable across the two processes for latency measurements.
+
+The authoritative list of events and error codes is [events/registry.json](events/registry.json).
+Payload schemas are defined in `services/ai-runtime/src/ai_runtime/contracts/events.py`
+(`INBOUND_PAYLOADS`). Fixtures in [fixtures/](fixtures/) are validated by both the Python
+and Swift test suites.
+
+### Client → runtime payloads (v1)
+
+| Event | Payload |
+|---|---|
+| `runtime.ping` | `{"client_timestamp_ns": int}` → answered with `runtime.health` echoing `ping_timestamp_ns` |
+| `session.start` | `{"persist_history": bool = false}`; `session_id` in the envelope (runtime generates one if absent) |
+| `audio.start` / `audio.stop` | `{"source": "local" \| "remote"}` — audio for inactive sources is counted and discarded |
+| `draft.submit` | `{"text": str (1–4000)}` |
+| `suggestion.regenerate` / `.dismiss` / `.select` | `{"suggestion_id": str \| null}` |
+| `settings.update` | subset of `asr_language`, `llm_model`, `llm_temperature`, `llm_max_tokens`, `persist_history`, `vad_min_silence_ms` |
+| others | empty payload |
+
+`audio.chunk` is never sent as JSON (rejected); audio uses binary frames.
+
+### Runtime → client payloads (implemented in Phase 0)
+
+| Event | Payload |
+|---|---|
+| `runtime.ready` | `protocol_version`, `pid`, `active_session` |
+| `runtime.health` | `uptime_ms`, `rss_bytes`, `cpu_percent`, `session_active`, optional `ping_timestamp_ns` |
+| `session.started` / `session.stopped` | `persist_history` / `stats` per source |
+| `audio.status` | `active_sources`, `sources.{local,remote}.{received,processed,dropped,gaps,missing_chunks,out_of_order,queue_size}` |
+| `transcript.partial` / `.final` | `source`, `text`, `start_timestamp_ns`, `end_timestamp_ns`, `is_final`, `confidence`, `language`, `emitted_at_ns` |
+| `model.loading` / `model.ready` | `kind`, `source` |
+| `diagnostics.updated` | `metrics` (counters/gauges/histogram summaries; never content) |
+| `runtime.error` | `error` object; no stack traces |
+
+Events listed in the registry but not yet produced (`suggestion.*`, `draft.*`, `conversation.updated`,
+`model.unloaded`) are reserved for Phases 4–6.
+
+## Binary audio frames (client → runtime)
+
+Little-endian, 44-byte header followed by Float32 PCM samples:
+
+| Offset | Size | Field |
+|---:|---:|---|
+| 0 | 4 | magic `TPA1` |
+| 4 | 1 | header version = 1 |
+| 5 | 1 | source: 0 = local (microphone), 1 = remote (system audio) |
+| 6 | 2 | channels (must be 1) |
+| 8 | 4 | sample rate (must be 16000) |
+| 12 | 8 | sequence id, monotonically increasing per (session, source), starts at 0 |
+| 20 | 8 | timestamp of the first sample, host monotonic ns |
+| 28 | 16 | session UUID (RFC 4122 byte order) |
+| 44 | n×4 | samples |
+
+The runtime detects gaps (missing sequence ids), duplicates/reordering and session mismatches and
+reports them in `audio.status` and metrics. Fixture: [fixtures/audio_frame_v1.bin](fixtures/audio_frame_v1.bin).
+
+## Compatibility rules
+
+1. `protocol_version` changes only for breaking changes; the runtime rejects other versions
+   with `UNSUPPORTED_PROTOCOL_VERSION` (non-recoverable) and the client rejects unknown versions.
+2. Adding an event, an optional payload field or an error code is non-breaking. Clients ignore
+   unknown runtime events and keep unknown error codes as strings.
+3. Removing or renaming events/fields/error codes, or changing the binary header, is breaking.
+   The binary header has its own version byte.
+4. Every change updates `events/registry.json` and fixtures; both test suites must pass.

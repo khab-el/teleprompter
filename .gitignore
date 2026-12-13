@@ -1,0 +1,23 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+
+# Swift
+apps/macos/.build/
+apps/macos/.swiftpm/
+*.xcodeproj/xcuserdata/
+DerivedData/
+dist/
+
+# Generated benchmark audio (synthesized locally, never committed)
+benchmarks/audio/generated/
+
+# Never commit audio dumps or models
+*.wav
+*.aiff
+models/
+
+.DS_Store

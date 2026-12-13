@@ -1,0 +1,413 @@
+"""Transport-agnostic runtime core: sessions, audio queues and ASR processing."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import os
+import time
+import uuid
+from collections.abc import Awaitable, Callable
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
+from typing import Any, Literal, Protocol
+from uuid import UUID
+
+import psutil
+
+from ai_runtime.asr.base import SpeechRecognizer, TranscriptEvent
+from ai_runtime.audio.queue import BoundedAudioQueue, SequenceTracker
+from ai_runtime.config import RuntimeConfig
+from ai_runtime.contracts.audio_frame import decode_audio_frame
+from ai_runtime.contracts.events import (
+    PROTOCOL_VERSION,
+    ClientEvent,
+    ErrorCode,
+    ErrorInfo,
+    InboundMessage,
+    PingPayload,
+    ProtocolError,
+    RuntimeEvent,
+    SessionStartPayload,
+    make_event,
+)
+from ai_runtime.diagnostics.metrics import Metrics
+
+log = logging.getLogger(__name__)
+
+Source = Literal["local", "remote"]
+SOURCES: tuple[Source, ...] = ("local", "remote")
+Emit = Callable[[str], Awaitable[None]]
+
+
+class RecognizerFactory(Protocol):
+    def __call__(self, session_id: str, source: Source) -> SpeechRecognizer | None: ...
+
+
+@dataclass(slots=True)
+class SourceStats:
+    received: int = 0
+    processed: int = 0
+    dropped: int = 0
+    gaps: int = 0
+    missing_chunks: int = 0
+    out_of_order: int = 0
+
+
+class Session:
+    def __init__(self, session_id: UUID, persist_history: bool, config: RuntimeConfig, metrics: Metrics) -> None:
+        self.id = session_id
+        self.persist_history = persist_history
+        self.started_ns = time.monotonic_ns()
+        self.active_sources: set[Source] = set()
+        self.queues = {s: BoundedAudioQueue(s, config.audio_queue_max_chunks, metrics) for s in SOURCES}
+        self.trackers = {s: SequenceTracker() for s in SOURCES}
+        self.stats = {s: SourceStats() for s in SOURCES}
+        self.recognizers: dict[Source, SpeechRecognizer | None] = {}
+        self.tasks: list[asyncio.Task[None]] = []
+
+
+class Runtime:
+    def __init__(
+        self,
+        config: RuntimeConfig | None = None,
+        recognizer_factory: RecognizerFactory | None = None,
+        metrics: Metrics | None = None,
+    ) -> None:
+        self.config = config or RuntimeConfig()
+        self.metrics = metrics or Metrics()
+        self._recognizer_factory = recognizer_factory or SherpaRecognizerFactory(self.config, self.metrics)
+        self._emit: Emit | None = None
+        self.session: Session | None = None
+        self._started_ns = time.monotonic_ns()
+        self._process = psutil.Process(os.getpid())
+        self._background: list[asyncio.Task[None]] = []
+        self.shutdown_requested = asyncio.Event()
+
+    # ---- connection lifecycle -------------------------------------------------
+
+    async def attach(self, emit: Emit) -> None:
+        """Attach a (re)connected client. Session state survives reconnects."""
+        self._emit = emit
+        await self.send(
+            RuntimeEvent.RUNTIME_READY,
+            session_id=self.session.id if self.session else None,
+            payload={
+                "protocol_version": PROTOCOL_VERSION,
+                "pid": os.getpid(),
+                "active_session": str(self.session.id) if self.session else None,
+            },
+        )
+        if not self._background:
+            self._background = [
+                asyncio.create_task(self._audio_status_loop(), name="audio-status"),
+                asyncio.create_task(self._health_loop(), name="health"),
+            ]
+
+    def detach(self, emit: Emit) -> None:
+        if self._emit is emit:
+            self._emit = None
+
+    async def send(
+        self,
+        event: RuntimeEvent,
+        *,
+        session_id: UUID | None = None,
+        payload: dict[str, Any] | None = None,
+        error: ErrorInfo | None = None,
+    ) -> None:
+        emit = self._emit
+        if emit is None:
+            return
+        try:
+            await emit(make_event(event, session_id=session_id, payload=payload, error=error))
+        except Exception:  # noqa: BLE001 - client disconnects are routine
+            log.info("emit failed; client likely disconnected", extra={"fields": {"event": event.value}})
+
+    async def send_error(self, code: ErrorCode, message: str, recoverable: bool = True) -> None:
+        self.metrics.inc("runtime_errors_total", code=code.value)
+        await self.send(
+            RuntimeEvent.RUNTIME_ERROR,
+            session_id=self.session.id if self.session else None,
+            error=ErrorInfo(code=code, message=message, recoverable=recoverable),
+        )
+
+    # ---- inbound --------------------------------------------------------------
+
+    async def handle_control(self, message: InboundMessage) -> None:
+        event = message.event
+        if event is ClientEvent.RUNTIME_START:
+            if self._emit is not None:
+                await self.attach(self._emit)
+        elif event is ClientEvent.RUNTIME_STOP:
+            await self.stop_session()
+            self.shutdown_requested.set()
+        elif event is ClientEvent.RUNTIME_PING:
+            assert isinstance(message.payload, PingPayload)
+            await self.send_health(ping_timestamp_ns=message.payload.client_timestamp_ns)
+        elif event is ClientEvent.SESSION_START:
+            assert isinstance(message.payload, SessionStartPayload)
+            await self.start_session(message.envelope.session_id, message.payload.persist_history)
+        elif event is ClientEvent.SESSION_STOP:
+            await self.stop_session()
+        elif event in (ClientEvent.AUDIO_START, ClientEvent.AUDIO_STOP):
+            await self._audio_control(event, message.payload.source)  # type: ignore[attr-defined]
+        else:
+            await self.send_error(
+                ErrorCode.UNKNOWN_EVENT, f"Event '{event.value}' is not implemented in this runtime build"
+            )
+
+    def handle_audio_frame(self, frame: bytes) -> None:
+        """Hot path. Must never await ASR/LLM or disk; only validates and enqueues."""
+        chunk = decode_audio_frame(frame)
+        session = self.session
+        if session is None:
+            raise ProtocolError(ErrorCode.NO_ACTIVE_SESSION, "Audio received without an active session")
+        if chunk.session_id != str(session.id):
+            raise ProtocolError(ErrorCode.SESSION_MISMATCH, "Audio frame belongs to a different session")
+        stats = session.stats[chunk.source]
+        stats.received += 1
+        self.metrics.inc("audio_chunks_total", source=chunk.source)
+        check = session.trackers[chunk.source].check(chunk.sequence_id)
+        if check.duplicate_or_reordered:
+            stats.out_of_order += 1
+            self.metrics.inc("audio_chunks_out_of_order_total", source=chunk.source)
+            return
+        if check.missing:
+            stats.gaps += 1
+            stats.missing_chunks += check.missing
+            self.metrics.inc("audio_chunks_missing_total", check.missing, source=chunk.source)
+        if chunk.source not in session.active_sources:
+            # Audio for a paused/stopped source is discarded but still counted.
+            stats.dropped += 1
+            self.metrics.inc("audio_chunks_dropped_total", source=chunk.source, reason="inactive")
+            return
+        if not session.queues[chunk.source].put_nowait(chunk):
+            stats.dropped += 1
+
+    # ---- sessions -------------------------------------------------------------
+
+    async def start_session(self, session_id: UUID | None, persist_history: bool) -> None:
+        if self.session is not None:
+            await self.stop_session()
+        sid = session_id or uuid.uuid4()
+        session = Session(sid, persist_history, self.config, self.metrics)
+        self.session = session
+        for source in SOURCES:
+            session.tasks.append(asyncio.create_task(self._process_source(session, source), name=f"asr-{source}"))
+        await self.send(RuntimeEvent.SESSION_STARTED, session_id=sid, payload={"persist_history": persist_history})
+
+    async def stop_session(self) -> None:
+        session = self.session
+        if session is None:
+            return
+        self.session = None
+        for source in SOURCES:
+            session.queues[source].close()
+        await asyncio.gather(*session.tasks, return_exceptions=True)
+        for source, recognizer in session.recognizers.items():
+            if recognizer is None:
+                continue
+            try:
+                for event in await recognizer.flush():
+                    await self._emit_transcript(session, event)
+                await recognizer.close()
+            except Exception:  # noqa: BLE001
+                log.exception("recognizer shutdown failed", extra={"fields": {"source": source}})
+        for source in SOURCES:
+            session.queues[source].clear()
+        await self.send(
+            RuntimeEvent.SESSION_STOPPED,
+            session_id=session.id,
+            payload={"stats": {s: _stats_dict(session.stats[s]) for s in SOURCES}},
+        )
+
+    async def _audio_control(self, event: ClientEvent, source: Source) -> None:
+        session = self.session
+        if session is None:
+            await self.send_error(ErrorCode.NO_ACTIVE_SESSION, "audio control requires an active session")
+            return
+        if event is ClientEvent.AUDIO_START:
+            session.active_sources.add(source)
+            session.trackers[source].reset()
+        else:
+            session.active_sources.discard(source)
+            session.queues[source].clear()
+        await self._send_audio_status(session)
+
+    async def _ensure_recognizer(self, session: Session, source: Source) -> SpeechRecognizer | None:
+        if source in session.recognizers:
+            return session.recognizers[source]
+        recognizer: SpeechRecognizer | None = None
+        try:
+            await self.send(
+                RuntimeEvent.MODEL_LOADING, session_id=session.id, payload={"kind": "asr", "source": source}
+            )
+            loop = asyncio.get_running_loop()
+            recognizer = await loop.run_in_executor(None, self._recognizer_factory, str(session.id), source)
+            if recognizer is not None:
+                await recognizer.start()
+                await self.send(
+                    RuntimeEvent.MODEL_READY, session_id=session.id, payload={"kind": "asr", "source": source}
+                )
+        except FileNotFoundError as exc:
+            await self.send_error(ErrorCode.ASR_MODEL_NOT_FOUND, str(exc))
+        except Exception:  # noqa: BLE001
+            log.exception("ASR initialization failed")
+            await self.send_error(ErrorCode.ASR_FAILURE, "Speech recognition failed to initialize")
+        session.recognizers[source] = recognizer
+        return recognizer
+
+    async def _process_source(self, session: Session, source: Source) -> None:
+        queue = session.queues[source]
+        recognizer: SpeechRecognizer | None = None
+        initialized = False
+        while True:
+            chunk = await queue.get()
+            if chunk is None:
+                return
+            if not initialized:
+                recognizer = await self._ensure_recognizer(session, source)
+                initialized = True
+            session.stats[source].processed += 1
+            self.metrics.inc("audio_chunks_processed_total", source=source)
+            if recognizer is None:
+                continue
+            try:
+                events = await recognizer.process_audio(chunk)
+            except Exception:  # noqa: BLE001
+                log.exception("ASR processing failed", extra={"fields": {"source": source}})
+                await self.send_error(ErrorCode.ASR_FAILURE, "Speech recognition failed on an audio chunk")
+                continue
+            for event in events:
+                await self._emit_transcript(session, event)
+
+    async def _emit_transcript(self, session: Session, event: TranscriptEvent) -> None:
+        await self.send(
+            RuntimeEvent.TRANSCRIPT_FINAL if event.is_final else RuntimeEvent.TRANSCRIPT_PARTIAL,
+            session_id=session.id,
+            payload={
+                "source": event.source,
+                "text": event.text,
+                "start_timestamp_ns": event.start_timestamp_ns,
+                "end_timestamp_ns": event.end_timestamp_ns,
+                "is_final": event.is_final,
+                "confidence": event.confidence,
+                "language": event.language,
+                "emitted_at_ns": time.monotonic_ns(),
+            },
+        )
+
+    # ---- periodic status ------------------------------------------------------
+
+    async def _send_audio_status(self, session: Session) -> None:
+        await self.send(
+            RuntimeEvent.AUDIO_STATUS,
+            session_id=session.id,
+            payload={
+                "active_sources": sorted(session.active_sources),
+                "sources": {
+                    s: {**_stats_dict(session.stats[s]), "queue_size": len(session.queues[s])} for s in SOURCES
+                },
+            },
+        )
+
+    async def _audio_status_loop(self) -> None:
+        while True:
+            await asyncio.sleep(self.config.audio_status_interval_s)
+            if self.session is not None:
+                await self._send_audio_status(self.session)
+
+    async def send_health(self, ping_timestamp_ns: int | None = None) -> None:
+        mem = self._process.memory_info().rss
+        self.metrics.set("runtime_memory_bytes", mem)
+        cpu = self._process.cpu_percent(interval=None)
+        self.metrics.set("runtime_cpu_usage", cpu)
+        payload: dict[str, Any] = {
+            "uptime_ms": (time.monotonic_ns() - self._started_ns) // 1_000_000,
+            "rss_bytes": mem,
+            "cpu_percent": cpu,
+            "session_active": self.session is not None,
+        }
+        if ping_timestamp_ns is not None:
+            payload["ping_timestamp_ns"] = ping_timestamp_ns
+        await self.send(
+            RuntimeEvent.RUNTIME_HEALTH, session_id=self.session.id if self.session else None, payload=payload
+        )
+
+    async def _health_loop(self) -> None:
+        while True:
+            await asyncio.sleep(self.config.health_interval_s)
+            await self.send_health()
+            await self.send(RuntimeEvent.DIAGNOSTICS_UPDATED, payload={"metrics": self.metrics.snapshot()})
+
+    async def close(self) -> None:
+        await self.stop_session()
+        for task in self._background:
+            task.cancel()
+        await asyncio.gather(*self._background, return_exceptions=True)
+        self._background = []
+
+
+def _stats_dict(stats: SourceStats) -> dict[str, int]:
+    return {
+        "received": stats.received,
+        "processed": stats.processed,
+        "dropped": stats.dropped,
+        "gaps": stats.gaps,
+        "missing_chunks": stats.missing_chunks,
+        "out_of_order": stats.out_of_order,
+    }
+
+
+class SherpaRecognizerFactory:
+    """Creates sherpa-onnx recognizers lazily; shares loaded models across sessions."""
+
+    def __init__(self, config: RuntimeConfig, metrics: Metrics) -> None:
+        self.config = config
+        self.metrics = metrics
+        self._offline: dict[str, Any] = {}
+        self._online: dict[str, Any] = {}
+        self._executors = {s: ThreadPoolExecutor(max_workers=1, thread_name_prefix=f"asr-{s}") for s in SOURCES}
+
+    def __call__(self, session_id: str, source: Source) -> SpeechRecognizer | None:
+        from ai_runtime.asr.sherpa import (
+            ASR_MODELS,
+            StreamingRecognizer,
+            VadOfflineRecognizer,
+            create_offline_recognizer,
+            create_online_recognizer,
+            create_vad,
+        )
+
+        name = self.config.remote_asr_model if source == "remote" else self.config.local_asr_model
+        if name is None:
+            return None
+        spec = ASR_MODELS.get(name)
+        if spec is None:
+            raise FileNotFoundError(f"Unknown ASR model '{name}'")
+        language = self.config.remote_language if source == "remote" else self.config.local_language
+        if spec.kind == "online_transducer":
+            if name not in self._online:
+                self._online[name] = create_online_recognizer(spec, self.config.models_dir, self.config.asr_threads)
+            return StreamingRecognizer(
+                session_id=session_id,
+                source=source,
+                online_recognizer=self._online[name],
+                language=language,
+                metrics=self.metrics,
+                executor=self._executors[source],
+            )
+        if name not in self._offline:
+            self._offline[name] = create_offline_recognizer(spec, self.config.models_dir, self.config.asr_threads)
+        return VadOfflineRecognizer(
+            session_id=session_id,
+            source=source,
+            offline_recognizer=self._offline[name],
+            vad=create_vad(self.config.models_dir, self.config.vad),
+            language=language,
+            metrics=self.metrics,
+            executor=self._executors[source],
+            vad_config=self.config.vad,
+            partial_interval_ms=self.config.partial_interval_ms,
+        )

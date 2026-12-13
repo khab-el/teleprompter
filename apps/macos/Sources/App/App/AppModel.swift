@@ -1,0 +1,183 @@
+import AppKit
+import Foundation
+import TeleprompterCore
+
+/// UI-facing model. All mutations happen on the main actor; audio and runtime
+/// callbacks hop here asynchronously and never block on the UI.
+@MainActor
+final class AppModel: ObservableObject {
+    @Published private(set) var state: AppState = .idle
+    @Published var runtimeStatus = "runtime: stopped"
+    @Published var captureStatus = "capture: off"
+    @Published var banner: String?
+    @Published var partialRemote: String?
+    @Published var partialLocal: String?
+    @Published var remoteFinals: [String] = []
+    @Published var localFinals: [String] = []
+    @Published var opacity: Double = UserDefaults.standard.object(forKey: "overlayOpacity") as? Double ?? 1.0
+    @Published var compact = UserDefaults.standard.bool(forKey: "overlayCompact")
+
+    private var machine = AppStateMachine()
+    private var supervisor: RuntimeSupervisor?
+    private var systemCapture: SystemAudioCapture?
+    private var micCapture: MicrophoneCapture?
+    private var remoteChunker: AudioChunker?
+    private var localChunker: AudioChunker?
+    private var sessionId: UUID?
+
+    func send(_ event: AppEvent) {
+        if machine.handle(event) {
+            state = machine.state
+            if state == .error { banner = machine.lastError }
+        }
+    }
+
+    // MARK: Runtime
+
+    func startRuntime() async {
+        guard supervisor == nil else { return }
+        let env = ProcessInfo.processInfo.environment
+        let start = env["TELEPROMPTER_REPO_ROOT"].map { URL(fileURLWithPath: $0) } ?? Bundle.main.bundleURL
+        guard let root = RuntimeLaunchConfig.findRepoRoot(from: start)
+            ?? RuntimeLaunchConfig.findRepoRoot(from: URL(fileURLWithPath: FileManager.default.currentDirectoryPath))
+        else {
+            banner = "Runtime not found. Set TELEPROMPTER_REPO_ROOT (development builds only)."
+            return
+        }
+        let supervisor = RuntimeSupervisor(launchConfig: .development(repoRoot: root))
+        supervisor.onState = { [weak self] s in Task { @MainActor in self?.handleRuntimeState(s) } }
+        supervisor.onEvent = { [weak self] e in Task { @MainActor in self?.handleRuntimeEvent(e) } }
+        self.supervisor = supervisor
+        do {
+            try await supervisor.start()
+        } catch {
+            send(.fatalError("Runtime failed to start: \(error)"))
+        }
+    }
+
+    func shutdown() {
+        Task { await stopSession() }
+        supervisor?.stop()
+    }
+
+    private func handleRuntimeState(_ s: RuntimeConnectionState) {
+        switch s {
+        case .stopped: runtimeStatus = "runtime: stopped"
+        case .starting: runtimeStatus = "runtime: starting"
+        case .connected(let pid, let port): runtimeStatus = "runtime: pid \(pid) :\(port)"
+        case .restarting(let attempt, _):
+            runtimeStatus = "runtime: restarting (\(attempt))"
+            send(.runtimeLost)
+        case .failed(let reason):
+            runtimeStatus = "runtime: failed"
+            send(.fatalError(reason))
+        }
+    }
+
+    private func handleRuntimeEvent(_ e: Envelope) {
+        switch e.runtimeEvent {
+        case .sessionStarted: send(.sessionStarted)
+        case .sessionStopped: send(.sessionStopped)
+        case .transcriptPartial, .transcriptFinal:
+            let text = e.payload["text"]?.stringValue ?? ""
+            let isLocal = e.payload["source"]?.stringValue == "local"
+            if e.runtimeEvent == .transcriptFinal {
+                if isLocal { localFinals.append(text); partialLocal = nil } else { remoteFinals.append(text); partialRemote = nil }
+                remoteFinals = Array(remoteFinals.suffix(20))
+                if !isLocal { send(.finalTranscript) }
+            } else {
+                if isLocal { partialLocal = text } else { partialRemote = text; send(.partialTranscript) }
+            }
+        case .runtimeError:
+            banner = e.error.map { "\($0.code): \($0.message)" }
+        case .modelLoading: runtimeStatus = "loading ASR…"
+        case .modelReady: runtimeStatus = "ASR ready"
+        default: break
+        }
+    }
+
+    // MARK: Session & capture
+
+    func toggleSession() async {
+        if sessionId == nil { await startSession() } else { await stopSession() }
+    }
+
+    func startSession() async {
+        guard let supervisor, sessionId == nil else { return }
+        send(.startRequested)
+        let sid = UUID()
+        sessionId = sid
+        supervisor.startSession(id: sid)
+        let chunker = AudioChunker(source: .remote, sessionId: sid) { chunk in supervisor.sendAudio(chunk) }
+        remoteChunker = chunker
+        let capture = SystemAudioCapture { buffer, ts in chunker.append(buffer, timestampNs: ts) }
+        capture.onEvent = { [weak self] event in Task { @MainActor in self?.captureStatus = "system audio: \(event)" } }
+        systemCapture = capture
+        do {
+            try await capture.start()
+            supervisor.setSource(.remote, active: true)
+        } catch {
+            banner = "System audio unavailable: \(error). Grant Screen & System Audio Recording in System Settings › Privacy & Security."
+        }
+    }
+
+    func stopSession() async {
+        guard sessionId != nil else { return }
+        await systemCapture?.stop()
+        micCapture?.stop()
+        systemCapture = nil
+        micCapture = nil
+        remoteChunker = nil
+        localChunker = nil
+        supervisor?.stopSession()
+        sessionId = nil
+        captureStatus = "capture: off"
+        send(.sessionStopped)
+    }
+
+    func togglePause() {
+        guard let supervisor, sessionId != nil else { return }
+        let pausing = state != .paused
+        send(.pauseToggled)
+        // Pause is immediate: the runtime discards audio for inactive sources.
+        supervisor.setSource(.remote, active: !pausing)
+        captureStatus = pausing ? "capture: PAUSED" : "capture: listening"
+    }
+
+    func toggleDraft() async {
+        send(.draftToggled)
+        guard let supervisor, let sid = sessionId else { return }
+        if state == .draftMode {
+            let chunker = AudioChunker(source: .local, sessionId: sid) { chunk in supervisor.sendAudio(chunk) }
+            localChunker = chunker
+            let mic = MicrophoneCapture { buffer, ts in chunker.append(buffer, timestampNs: ts) }
+            micCapture = mic
+            do {
+                try await mic.start()
+                supervisor.setSource(.local, active: true)
+            } catch {
+                banner = "Microphone unavailable: \(error)"
+            }
+        } else {
+            micCapture?.stop()
+            localChunker?.flush()
+            supervisor.setSource(.local, active: false)
+            micCapture = nil
+        }
+    }
+
+    func dismiss() {
+        send(.dismissSuggestion)
+        banner = nil
+    }
+
+    func setOpacity(_ value: Double) {
+        opacity = value
+        UserDefaults.standard.set(value, forKey: "overlayOpacity")
+    }
+
+    func toggleCompact() {
+        compact.toggle()
+        UserDefaults.standard.set(compact, forKey: "overlayCompact")
+    }
+}
