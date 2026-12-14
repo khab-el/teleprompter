@@ -44,6 +44,27 @@ final class AppModel: ObservableObject {
 
     func startRuntime() async {
         guard supervisor == nil else { return }
+        if let resources = Bundle.main.resourceURL,
+           FileManager.default.fileExists(atPath: resources.appendingPathComponent("runtime-src/pyproject.toml").path)
+        {
+            runtimeStatus = "Preparing first launch…"
+            banner = "First launch needs an internet connection to install the local runtime and download several GB of models. This can take a while."
+            do {
+                guard let config = try await BundledRuntimeInstaller.prepare(progress: { [weak self] line in
+                    Task { @MainActor in
+                        self?.runtimeStatus = String(line.suffix(48))
+                    }
+                }) else {
+                    throw RuntimeInstallError.bundleIncomplete
+                }
+                banner = nil
+                await startRuntime(using: config)
+            } catch {
+                runtimeStatus = "Setup failed"
+                banner = "First-run setup failed: \(error.localizedDescription)"
+            }
+            return
+        }
         let env = ProcessInfo.processInfo.environment
         let start = env["TELEPROMPTER_REPO_ROOT"].map { URL(fileURLWithPath: $0) } ?? Bundle.main.bundleURL
         guard let root = RuntimeLaunchConfig.findRepoRoot(from: start)
@@ -52,7 +73,12 @@ final class AppModel: ObservableObject {
             banner = "Runtime not found. Set TELEPROMPTER_REPO_ROOT (development builds only)."
             return
         }
-        let supervisor = RuntimeSupervisor(launchConfig: .development(repoRoot: root))
+        await startRuntime(using: .development(repoRoot: root))
+    }
+
+    private func startRuntime(using config: RuntimeLaunchConfig) async {
+        guard supervisor == nil else { return }
+        let supervisor = RuntimeSupervisor(launchConfig: config)
         supervisor.onState = { [weak self] s in Task { @MainActor in self?.handleRuntimeState(s) } }
         supervisor.onEvent = { [weak self] e in Task { @MainActor in self?.handleRuntimeEvent(e) } }
         self.supervisor = supervisor

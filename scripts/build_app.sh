@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Assembles a development .app bundle (ad-hoc signed) in dist/.
+# Assembles a development .app bundle in dist/.
 # A bundle with a stable identifier is required for macOS privacy prompts
 # (microphone, Screen & System Audio Recording) to be attributed to the app.
 set -euo pipefail
@@ -15,7 +15,10 @@ cp "$ROOT/apps/macos/Resources/Info.plist" "$APP/Contents/"
 # build, so every rebuild loses Screen & System Audio Recording access; a certificate keeps it.
 IDENTITY="${TELEPROMPTER_SIGN_IDENTITY:-$(security find-identity -v -p codesigning 2>/dev/null \
   | sed -n 's/.*"\(Apple Development: [^"]*\)".*/\1/p' | head -n 1)}"
-if [ -n "$IDENTITY" ]; then
+if [ "${TELEPROMPTER_ADHOC_SIGN:-0}" = "1" ]; then
+  codesign --force --sign - --timestamp=none "$APP"
+  echo "Ad-hoc signed beta build (Gatekeeper will require a manual first open)"
+elif [ -n "$IDENTITY" ]; then
   codesign --force --sign "$IDENTITY" --timestamp=none "$APP"
   echo "Signed with \"$IDENTITY\" (permissions survive rebuilds)"
 else

@@ -12,6 +12,7 @@ set -euo pipefail
 
 MODELS_DIR="${TELEPROMPTER_MODELS_DIR:-$HOME/Library/Application Support/AITeleprompter/models}"
 WHAT="${1:-all}"
+PYTHON_BIN="${TELEPROMPTER_PYTHON:-python3}"
 SHERPA_BASE="https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 
@@ -83,8 +84,8 @@ download_llm() {
     mkdir -p "$target"
     local listing sha
     listing="$(curl -fsSL --retry 5 --retry-all-errors "https://huggingface.co/api/models/$repo")"
-    sha="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["sha"])' <<<"$listing")"
-    python3 -c 'import json,sys; [print(s["rfilename"]) for s in json.load(sys.stdin)["siblings"]]' <<<"$listing" |
+    sha="$("$PYTHON_BIN" -c 'import json,sys; print(json.load(sys.stdin)["sha"])' <<<"$listing")"
+    "$PYTHON_BIN" -c 'import json,sys; [print(s["rfilename"]) for s in json.load(sys.stdin)["siblings"]]' <<<"$listing" |
       while read -r file; do
         [[ "$file" == "README.md" || "$file" == ".gitattributes" ]] && continue
         [[ -f "$target/$file" ]] && continue
@@ -99,7 +100,16 @@ case "$WHAT" in
   asr) download_asr ;;
   llm) download_llm ;;
   all) download_asr; download_llm ;;
-  *) echo "usage: $0 [asr|llm|all]" >&2; exit 2 ;;
+  app)
+    ASR_ARCHIVES=(
+      sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8
+      sherpa-onnx-nemo-transducer-punct-giga-am-v3-russian-2025-12-16
+    )
+    LLM_REPOS=(mlx-community/Qwen3-4B-4bit)
+    download_asr
+    download_llm
+    ;;
+  *) echo "usage: $0 [asr|llm|all|app]" >&2; exit 2 ;;
 esac
 
 echo "Models are in: $MODELS_DIR"

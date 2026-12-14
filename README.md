@@ -45,6 +45,18 @@ after the question ends; the full suggestion takes 3–5 s. `[Brackets]` mark de
 to you by name still get a suggestion (questions addressed to other people by name are skipped).
 The language model loads in about 8 s when the first session starts.
 
+## Share a beta build
+
+On an Apple Silicon Mac, run `scripts/build_distribution.sh`. It creates
+`dist/AITeleprompter-beta-apple-silicon.zip` (~21 MB), containing the complete app, its standalone
+`uv` installer and the Python runtime source. The friend opens the app in Finder; the first launch
+installs a managed Python 3.12 environment and downloads only the required ASR and Qwen3-4B models into
+`~/Library/Application Support/AITeleprompter` (several GB). See [the included beta instructions](docs/distribution-beta.txt).
+
+This is an unsigned, unnotarized beta. On first open, Control-click the app and choose **Open**;
+macOS will show its developer warning. Ordinary distribution without this warning requires an
+Apple Developer ID Application certificate and notarization.
+
 Docs: [architecture](docs/architecture/overview.md) · [ADRs](docs/architecture/adr) ·
 [protocol](packages/contracts/protocol.md) · [development](docs/development.md) ·
 [permissions](docs/permissions.md) · [benchmarking](docs/benchmarking.md) ·
