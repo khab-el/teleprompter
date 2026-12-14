@@ -38,7 +38,8 @@ Dataset (`dataset.json`): 18 English utterances (general, technical, interview, 
 
 Limitations: TTS audio is clean (no room noise, codec artifacts, overlapping speakers, disfluencies).
 The ru-voice-reading-English set is a crude proxy for a real Russian accent. Results are an upper
-bound; Phase 3 must add real, user-provided recordings (kept local, never committed).
+bound. Real recordings are supported via `run_asr_benchmark.py --manifest <file>` (JSON list of
+`{"path", "text", "language"}`); keep them outside the repository.
 
 Procedure (`run_asr_benchmark.py`): each utterance gets 0.3 s leading and 1.5 s trailing silence and is
 fed through the **production recognizer classes** (`VadOfflineRecognizer`, `StreamingRecognizer`)

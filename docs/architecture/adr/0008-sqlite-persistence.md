@@ -1,8 +1,8 @@
 # ADR-0008: SQLite for local persistence
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-12
-- Validation status: Not validated (Phase 3/7)
+- Validation status: Validated by tests (Phase 3); history UI pending (Phase 7)
 
 ## Context
 
@@ -21,6 +21,17 @@ Keychain.
 Core Data/SwiftData on the Swift side (would require sending all transcripts back for storage);
 JSON files (no queries, harder deletion guarantees).
 
+## Implementation (Phase 3)
+
+- `HistoryStore` (`persistence/store.py`): schema from SPEC §12, one dedicated thread, WAL,
+  `secure_delete = ON`, file mode 0600, `ON DELETE CASCADE`.
+- Two independent flags: `persist_history` (session metadata) and `persist_transcripts`
+  (utterances and the context summary, which is derived from transcript text). Both default to
+  `false`; the database file is not even created unless persistence is enabled.
+- Deletion: `history.delete` / `history.clear` remove rows, truncate the WAL and `VACUUM`;
+  a test asserts deleted text is no longer present in the database file.
+- History failures never stop live transcription (`HISTORY_UNAVAILABLE` error, session continues in memory).
+
 ## Consequences
 
-Delete-session and delete-all must remove rows and run `VACUUM`. No raw audio is ever stored.
+No raw audio is ever stored. Suggestions will be stored by Phase 4 under the same flags.

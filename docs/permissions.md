@@ -29,6 +29,10 @@
 - Logs are JSON on stderr with no transcript text/audio/tokens; metrics carry counts and timings only.
 - Pause (⌥P) immediately marks the source inactive; the runtime discards its audio.
 - Listening state is always visible in the overlay status line.
+- Session history is **off by default** (menu: "Save Session History", "Save Transcripts in History").
+  With history off, transcripts and the context summary live only in runtime memory and are
+  discarded when the session stops; no database file is created. "Delete All History…" removes
+  everything (rows deleted, WAL truncated, `VACUUM`, `secure_delete`).
 
 ## Screen sharing and the overlay
 

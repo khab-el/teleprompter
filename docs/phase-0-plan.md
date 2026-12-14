@@ -56,11 +56,13 @@ Phase 1–2 (foundation + audio) are largely covered by the spike code; remainin
 1. **Manual validation** of the checklist above; record results in docs/phase-0-report.md and ADR-0003/0004/0010.
 2. Clean rerun of the 30-minute IPC run on AC power (`caffeinate -i`), and a 60-minute live session with real playback.
 3. **Re-measure LLM latency on a base M1 16 GB** (target hardware) — biggest open risk.
-4. Phase 3: preload ASR on `session.start`; transcript aggregation/dedup; `ConversationContext`
-   (last 10 turns + summary); persistence (off by default); real-recording ASR dataset.
+4. ✅ Phase 3 (see [phase-3-report.md](phase-3-report.md)): ASR preload, aggregation/dedup/echo guard,
+   `ConversationContext` (10 turns + LLM summary), opt-in SQLite history. Real-recording ASR run
+   is tooling-ready (`--manifest`) and waits for recordings.
 5. Phase 4: suggestion pipeline with prefix KV-cache reuse, streaming of `primary_response` to the
    overlay (`suggestion.generating` with partial text), cheap heuristic pre-filter before the LLM,
-   debounce/cancel stale generations, prompt work on addressee detection (all models failed c12).
+   debounce/cancel stale generations, prompt work on addressee detection (all models failed c12),
+   priority of suggestions over background summaries on the shared MLX thread.
 6. Phase 5–6: overlay suggestion UI, compact/full modes, Draft Mode input panel (separate key window),
    clipboard.
 7. Phase 7–8: diagnostics/settings screens, history, packaging of the Python runtime.

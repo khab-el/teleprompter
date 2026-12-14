@@ -12,8 +12,9 @@ final class AppModel: ObservableObject {
     @Published var banner: String?
     @Published var partialRemote: String?
     @Published var partialLocal: String?
-    @Published var remoteFinals: [String] = []
-    @Published var localFinals: [String] = []
+    @Published private(set) var conversation = ConversationLog()
+    @Published var persistHistory = UserDefaults.standard.bool(forKey: "persistHistory")
+    @Published var persistTranscripts = UserDefaults.standard.bool(forKey: "persistTranscripts")
     @Published var opacity: Double = UserDefaults.standard.object(forKey: "overlayOpacity") as? Double ?? 1.0
     @Published var compact = UserDefaults.standard.bool(forKey: "overlayCompact")
 
@@ -78,16 +79,25 @@ final class AppModel: ObservableObject {
         switch e.runtimeEvent {
         case .sessionStarted: send(.sessionStarted)
         case .sessionStopped: send(.sessionStopped)
-        case .transcriptPartial, .transcriptFinal:
+        case .transcriptPartial:
             let text = e.payload["text"]?.stringValue ?? ""
-            let isLocal = e.payload["source"]?.stringValue == "local"
-            if e.runtimeEvent == .transcriptFinal {
-                if isLocal { localFinals.append(text); partialLocal = nil } else { remoteFinals.append(text); partialRemote = nil }
-                remoteFinals = Array(remoteFinals.suffix(20))
-                if !isLocal { send(.finalTranscript) }
+            if e.payload["source"]?.stringValue == "local" {
+                partialLocal = text
             } else {
-                if isLocal { partialLocal = text } else { partialRemote = text; send(.partialTranscript) }
+                partialRemote = text
+                send(.partialTranscript)
             }
+        case .transcriptFinal:
+            if e.payload["source"]?.stringValue == "local" {
+                partialLocal = nil
+            } else {
+                partialRemote = nil
+                send(.finalTranscript)
+            }
+        case .conversationUpdated:
+            conversation.apply(e)
+        case .historyDeleted:
+            banner = "History deleted (\(e.payload["deleted"]?.doubleValue.map { Int($0) } ?? 0) sessions)"
         case .runtimeError:
             banner = e.error.map { "\($0.code): \($0.message)" }
         case .modelLoading: runtimeStatus = "loading ASR…"
@@ -107,7 +117,8 @@ final class AppModel: ObservableObject {
         send(.startRequested)
         let sid = UUID()
         sessionId = sid
-        supervisor.startSession(id: sid)
+        conversation.reset()
+        supervisor.startSession(id: sid, persistHistory: persistHistory, persistTranscripts: persistHistory && persistTranscripts)
         let chunker = AudioChunker(source: .remote, sessionId: sid) { chunk in supervisor.sendAudio(chunk) }
         remoteChunker = chunker
         let capture = SystemAudioCapture { buffer, ts in chunker.append(buffer, timestampNs: ts) }
@@ -164,6 +175,25 @@ final class AppModel: ObservableObject {
             supervisor.setSource(.local, active: false)
             micCapture = nil
         }
+    }
+
+    func setPersistence(history: Bool, transcripts: Bool) {
+        persistHistory = history
+        persistTranscripts = transcripts
+        UserDefaults.standard.set(history, forKey: "persistHistory")
+        UserDefaults.standard.set(transcripts, forKey: "persistTranscripts")
+        if sessionId != nil {
+            supervisor?.setPersistence(history: history, transcripts: history && transcripts)
+        }
+    }
+
+    func clearConversation() {
+        guard let sid = sessionId else { conversation.reset(); return }
+        supervisor?.send(.client(.conversationClear, sessionId: sid))
+    }
+
+    func deleteAllHistory() {
+        supervisor?.send(.client(.historyClear))
     }
 
     func dismiss() {

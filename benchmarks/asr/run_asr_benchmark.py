@@ -8,6 +8,12 @@ Usage (from repo root):
     uv run --project services/ai-runtime --extra asr python benchmarks/asr/run_asr_benchmark.py
     ... --models parakeet-tdt-0.6b-v2,gigaam-v3-ru
     ... --soak-minutes 60 --models parakeet-tdt-0.6b-v2
+    ... --manifest ~/teleprompter-recordings/manifest.json --tag real   # your own local recordings
+
+A custom manifest is a JSON list of {"path", "text", "language"} (+ optional "id", "voice",
+"accent", "rate_wpm", "category"); paths may be absolute or relative to the manifest.
+WAV files must be 16 kHz mono 16-bit (`afconvert -f WAVE -d LEI16@16000 -c 1 in.m4a out.wav`).
+Keep real recordings outside the repository.
 """
 
 from __future__ import annotations
@@ -168,7 +174,33 @@ async def run_utterance(factory, samples: np.ndarray):
     return " ".join(finals), compute_s, len(audio) / SR, first_final_latency_ms
 
 
-def worker(name: str, soak_minutes: float) -> dict:
+def load_manifest(path: Path) -> list[dict]:
+    items = json.loads(path.read_text())
+    out = []
+    for i, m in enumerate(items):
+        audio = Path(m["path"]).expanduser()
+        if not audio.is_absolute():
+            audio = (path.parent / audio).resolve()
+        out.append(
+            {
+                "id": m.get("id", f"rec-{i:03d}"),
+                "language": m["language"],
+                "voice": m.get("voice", "real"),
+                "accent": m.get("accent", "unknown"),
+                "rate_wpm": m.get("rate_wpm", 0),
+                "category": m.get("category", "real"),
+                "text": m["text"],
+                "abs_path": str(audio),
+            }
+        )
+    return out
+
+
+def audio_path(m: dict) -> Path:
+    return Path(m["abs_path"]) if "abs_path" in m else ROOT / m["path"]
+
+
+def worker(name: str, soak_minutes: float, manifest_path: Path) -> dict:
     proc = psutil.Process()
     rss_start = proc.memory_info().rss
     cpu_start = proc.cpu_times()
@@ -178,7 +210,8 @@ def worker(name: str, soak_minutes: float) -> dict:
     spec, factory, endpointing = make_recognizer(name, "remote", executor)
     load_ms = (time.perf_counter() - t0) * 1000
     rss_loaded = proc.memory_info().rss
-    manifest = [m for m in json.loads(MANIFEST.read_text()) if m["language"] in spec.languages]
+    entries = load_manifest(manifest_path) if manifest_path != MANIFEST else json.loads(MANIFEST.read_text())
+    manifest = [m for m in entries if m["language"] in spec.languages]
 
     if soak_minutes:
         return asyncio.run(soak(name, factory, manifest, soak_minutes, rss_loaded))
@@ -189,7 +222,7 @@ def worker(name: str, soak_minutes: float) -> dict:
     async def run_all():
         nonlocal rss_peak
         for m in manifest:
-            samples = read_wav(ROOT / m["path"])
+            samples = read_wav(audio_path(m))
             hyp, compute_s, audio_s, latency_ms = await run_utterance(factory, samples)
             ref_w, hyp_w = normalize(m["text"]), normalize(hyp)
             rows.append(
@@ -235,7 +268,7 @@ async def soak(name, factory, manifest, minutes, rss_loaded):
     compute = 0.0
     samples_rss = []
     errors = 0
-    files = [read_wav(ROOT / m["path"]) for m in manifest]
+    files = [read_wav(audio_path(m)) for m in manifest]
     i = 0
     next_sample = 0.0
     while audio_done < target_audio_s:
@@ -322,10 +355,12 @@ def main() -> None:
     p.add_argument("--worker")
     p.add_argument("--soak-minutes", type=float, default=0.0)
     p.add_argument("--tag", default="")
+    p.add_argument("--manifest", type=Path, default=MANIFEST)
     args = p.parse_args()
+    manifest = args.manifest.expanduser().resolve()
 
     if args.worker:
-        print(json.dumps(worker(args.worker, args.soak_minutes)))
+        print(json.dumps(worker(args.worker, args.soak_minutes, manifest)))
         return
 
     import sherpa_onnx
@@ -333,7 +368,10 @@ def main() -> None:
     results = []
     for name in args.models.split(","):
         print(f"==> {name}", file=sys.stderr)
-        cmd = [sys.executable, __file__, "--worker", name, "--soak-minutes", str(args.soak_minutes)]
+        cmd = [
+            sys.executable, __file__, "--worker", name,
+            "--soak-minutes", str(args.soak_minutes), "--manifest", str(manifest),
+        ]
         proc = subprocess.run(cmd, capture_output=True, text=True)
         if proc.returncode != 0:
             print(proc.stderr[-2000:], file=sys.stderr)

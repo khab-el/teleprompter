@@ -19,12 +19,14 @@ struct OverlayView: View {
                 if let partial = model.partialRemote {
                     Text(partial).foregroundStyle(.secondary).italic()
                 }
-                ForEach(model.remoteFinals.suffix(compact ? 1 : 3), id: \.self) { Text("“\($0)”") }
+                ForEach(model.conversation.turns(for: "remote").suffix(compact ? 1 : 3)) { turn in
+                    Text("“\(turn.text)”")
+                }
             }
-            if model.state == .draftMode || !model.localFinals.isEmpty {
+            if model.state == .draftMode || !model.conversation.turns(for: "local").isEmpty {
                 section("DRAFT (RU)") {
                     if let partial = model.partialLocal { Text(partial).foregroundStyle(.secondary).italic() }
-                    ForEach(model.localFinals.suffix(2), id: \.self) { Text($0) }
+                    ForEach(model.conversation.turns(for: "local").suffix(2)) { Text($0.text) }
                 }
             }
             section("SUGGESTED RESPONSE") {

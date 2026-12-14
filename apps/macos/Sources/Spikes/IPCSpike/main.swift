@@ -57,6 +57,12 @@ final class Stats: @unchecked Sendable {
     var killAtNs: UInt64?
     var recoveredAfterMs: Double?
     var rssMB: [Double] = []
+    var conversation = ConversationLog(capacity: 10_000)
+    var conversationUpdates = 0
+    var sessionStartNs: UInt64 = 0
+    var asrReadyMs: Double?
+    /// Finals produced by flush() after streaming stopped are not live latency samples.
+    var streamingStopped = false
 }
 
 func percentile(_ values: [Double], _ p: Double) -> Double {
@@ -133,8 +139,18 @@ supervisor.onEvent = { env in
         print("[final] \(text)")
         stats.lock.withLock {
             stats.transcripts.append(text)
+            guard !stats.streamingStopped else { return }
             stats.transcriptLatencyMs.append(Double(Int64(bitPattern: now &- end)) / 1e6)
             stats.runtimeLatencyMs.append(Double(Int64(bitPattern: emitted &- end)) / 1e6)
+        }
+    case .conversationUpdated:
+        stats.lock.withLock {
+            stats.conversationUpdates += 1
+            stats.conversation.apply(env)
+        }
+    case .modelReady:
+        stats.lock.withLock {
+            if stats.asrReadyMs == nil { stats.asrReadyMs = Double(now - stats.sessionStartNs) / 1e6 }
         }
     case .runtimeError:
         let message = "\(env.error?.code ?? "?"): \(env.error?.message ?? "")"
@@ -152,6 +168,7 @@ do {
     fatalError("runtime start failed: \(error)")
 }
 print("runtime started in \(Double(HostClock.nowNs() - startNs) / 1e6) ms")
+stats.lock.withLock { stats.sessionStartNs = HostClock.nowNs() }
 supervisor.startSession(id: sessionId)
 supervisor.setSource(.remote, active: true)
 
@@ -226,6 +243,9 @@ while elapsed < options.seconds {
     }
 }
 await systemCapture?.stop()
+// Give the last live utterance time to finalize (VAD silence) before excluding flushed finals.
+try await Task.sleep(nanoseconds: 1_500_000_000)
+stats.lock.withLock { stats.streamingStopped = true }
 chunker.flush()
 // Let in-flight audio, final transcripts and the last audio.status arrive.
 try await Task.sleep(nanoseconds: options.asr ? 4_000_000_000 : 1_500_000_000)
@@ -253,8 +273,12 @@ let summary: [String: Any] = stats.lock.withLock {
         "rtt_ms_max": stats.rttMs.max() ?? 0,
         "rtt_samples": stats.rttMs.count,
         "transcripts": stats.transcripts.count,
+        "conversation_updates": stats.conversationUpdates,
+        "conversation_turns": stats.conversation.turns.count,
+        "asr_ready_after_session_start_ms": stats.asrReadyMs ?? NSNull(),
         "final_latency_ms_p50": percentile(stats.transcriptLatencyMs, 50),
         "final_latency_ms_p95": percentile(stats.transcriptLatencyMs, 95),
+        "final_latency_ms_all": stats.transcriptLatencyMs.map { ($0 * 10).rounded() / 10 },
         "runtime_final_latency_ms_p95": percentile(stats.runtimeLatencyMs, 95),
         "runtime_rss_mb_first": stats.rssMB.first ?? 0,
         "runtime_rss_mb_last": stats.rssMB.last ?? 0,

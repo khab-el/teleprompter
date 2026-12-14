@@ -9,5 +9,6 @@
 | `HTTP Error 429` while downloading | Hugging Face rate limit | Rerun `scripts/download_models.sh llm` later; downloads resume |
 | sck-spike: permission NOT granted | Terminal/VS Code lacks Screen & System Audio Recording | Grant it, restart the terminal app |
 | Transcript shows the user's own words as "remote" | Speakers instead of headphones (echo into system audio) | Use headphones (see ADR-0011) |
-| First transcript is delayed by ~1–2 s | ASR model loads lazily on the first audio chunk | Expected; Phase 3 will preload on `session.start` |
+| First transcript is delayed by ~1.5 s | Remote ASR is preloaded on `session.start` (~1.4 s on M1 Pro); audio arriving earlier waits in the queue | Expected; start the session a moment before the call |
+| A phrase you said appears once and is missing from "THEY SAID" | Echo guard dropped a remote segment matching your own recent speech | Use headphones; see ADR-0011 |
 | `runtime: restarting (n)` in overlay | Runtime crashed or socket died | Check runtime stderr (JSON logs); after 5 failed attempts the state becomes ERROR |

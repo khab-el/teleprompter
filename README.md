@@ -5,9 +5,11 @@ A local-first macOS assistant for English conversations: it listens to the other
 with Russian explanations in a floating overlay. Draft Mode turns your Russian thoughts into
 natural English. Nothing leaves the machine.
 
-**Status: Phase 0 (technical spike) complete.** See [docs/phase-0-report.md](docs/phase-0-report.md).
-Implemented: runtime ↔ app IPC, local ASR pipeline, audio capture code, overlay skeleton,
-benchmarks. Not yet implemented: suggestions, Draft Mode generation UI, history, settings UI.
+**Status: Phase 0 (spike) and Phase 3 (ASR + conversation core) complete.** See
+[phase-0-report](docs/phase-0-report.md) and [phase-3-report](docs/phase-3-report.md).
+Implemented: runtime ↔ app IPC, local ASR, conversation turns with dedup and context summary,
+opt-in local history, overlay with live transcript. Not yet implemented: suggestions (Phase 4),
+Draft Mode generation UI, settings/history screens.
 
 ## Quick start (development)
 

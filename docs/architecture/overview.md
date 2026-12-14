@@ -23,7 +23,10 @@
 │  per-source task → SpeechRecognizer (VadOfflineRecognizer: Silero VAD +         │
 │                    Parakeet/GigaAM via sherpa-onnx, own thread)                 │
 │        │ transcript.partial / transcript.final                                  │
-│  [Phase 3–4] ConversationContext → intent + suggestion (MLXProvider, Qwen3)     │
+│  ConversationPipeline: TranscriptAggregator (merge, dedup, echo guard)          │
+│        → ConversationContext (10 recent turns + LLM summary, token budget)      │
+│        → HistoryStore (SQLite, opt-in)   → conversation.updated                 │
+│  [Phase 4] intent + suggestion (MLXProvider, Qwen3, prefix-cache slots)         │
 │  Metrics → diagnostics.updated / runtime.health (no content)                    │
 └─────────────────────────────────────────────────────────────────────────────────┘
 ```

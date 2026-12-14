@@ -8,6 +8,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var panel: OverlayPanel!
     private var statusItem: NSStatusItem!
     private var hotkeys: HotkeyManager!
+    private var historyItem: NSMenuItem!
+    private var transcriptsItem: NSMenuItem!
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         panel = OverlayPanel(rootView: OverlayView(model: model))
@@ -46,6 +48,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(item("Pause / Resume (⌥P)", #selector(togglePause), ""))
         menu.addItem(item("Show / Hide Overlay (⌥Space)", #selector(toggleOverlay), ""))
         menu.addItem(item("Compact Mode", #selector(toggleCompact), ""))
+        menu.addItem(item("Clear Conversation", #selector(clearConversation), ""))
+        menu.addItem(.separator())
+        historyItem = item("Save Session History", #selector(toggleHistory), "")
+        transcriptsItem = item("Save Transcripts in History", #selector(toggleTranscripts), "")
+        menu.addItem(historyItem)
+        menu.addItem(transcriptsItem)
+        menu.addItem(item("Delete All History…", #selector(deleteAllHistory), ""))
+        refreshPrivacyItems()
         let opacity = NSMenuItem(title: "Opacity", action: nil, keyEquivalent: "")
         let sub = NSMenu()
         for value in [1.0, 0.85, 0.7, 0.5] {
@@ -72,6 +82,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func toggleCompact() { model.toggleCompact() }
     @objc private func setOpacity(_ sender: NSMenuItem) { model.setOpacity(sender.representedObject as? Double ?? 1) }
     @objc private func quit() { NSApp.terminate(nil) }
+    @objc private func clearConversation() { model.clearConversation() }
+
+    @objc private func toggleHistory() {
+        model.setPersistence(history: !model.persistHistory, transcripts: model.persistTranscripts)
+        refreshPrivacyItems()
+    }
+
+    @objc private func toggleTranscripts() {
+        model.setPersistence(history: model.persistHistory, transcripts: !model.persistTranscripts)
+        refreshPrivacyItems()
+    }
+
+    @objc private func deleteAllHistory() {
+        let alert = NSAlert()
+        alert.messageText = "Delete all saved sessions?"
+        alert.informativeText = "This permanently removes every saved session, transcript and suggestion from this Mac."
+        alert.addButton(withTitle: "Delete")
+        alert.addButton(withTitle: "Cancel")
+        alert.alertStyle = .warning
+        if alert.runModal() == .alertFirstButtonReturn { model.deleteAllHistory() }
+    }
+
+    private func refreshPrivacyItems() {
+        historyItem.state = model.persistHistory ? .on : .off
+        transcriptsItem.state = model.persistTranscripts ? .on : .off
+        transcriptsItem.isEnabled = model.persistHistory
+    }
 }
 
 MainActor.assumeIsolated {

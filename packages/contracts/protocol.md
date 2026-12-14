@@ -48,30 +48,37 @@ and Swift test suites.
 | Event | Payload |
 |---|---|
 | `runtime.ping` | `{"client_timestamp_ns": int}` → answered with `runtime.health` echoing `ping_timestamp_ns` |
-| `session.start` | `{"persist_history": bool = false}`; `session_id` in the envelope (runtime generates one if absent) |
+| `session.start` | `{"persist_history": bool = false, "persist_transcripts": bool = false}`; `session_id` in the envelope (runtime generates one if absent). Transcripts are stored only if both are true |
 | `audio.start` / `audio.stop` | `{"source": "local" \| "remote"}` — audio for inactive sources is counted and discarded |
 | `draft.submit` | `{"text": str (1–4000)}` |
 | `suggestion.regenerate` / `.dismiss` / `.select` | `{"suggestion_id": str \| null}` |
-| `settings.update` | subset of `asr_language`, `llm_model`, `llm_temperature`, `llm_max_tokens`, `persist_history`, `vad_min_silence_ms` |
+| `settings.update` | subset of `asr_language`, `llm_model`, `llm_temperature`, `llm_max_tokens`, `persist_history`, `persist_transcripts`, `vad_min_silence_ms` (persistence flags apply to the active session immediately) |
+| `conversation.clear` | empty; clears the active session's turns and summary |
+| `history.list` | empty → `history.listed` |
+| `history.delete` | `{"session_id": uuid}` → `history.deleted` |
+| `history.clear` | empty; deletes all saved sessions → `history.deleted` with `session_id: null` |
 | others | empty payload |
 
 `audio.chunk` is never sent as JSON (rejected); audio uses binary frames.
 
-### Runtime → client payloads (implemented in Phase 0)
+### Runtime → client payloads (implemented)
 
 | Event | Payload |
 |---|---|
 | `runtime.ready` | `protocol_version`, `pid`, `active_session` |
 | `runtime.health` | `uptime_ms`, `rss_bytes`, `cpu_percent`, `session_active`, optional `ping_timestamp_ns` |
-| `session.started` / `session.stopped` | `persist_history` / `stats` per source |
+| `session.started` / `session.stopped` | `persist_history`, `persist_transcripts` / `stats` per source |
 | `audio.status` | `active_sources`, `sources.{local,remote}.{received,processed,dropped,gaps,missing_chunks,out_of_order,queue_size}` |
-| `transcript.partial` / `.final` | `source`, `text`, `start_timestamp_ns`, `end_timestamp_ns`, `is_final`, `confidence`, `language`, `emitted_at_ns` |
+| `transcript.partial` / `.final` | `source`, `text`, `start_timestamp_ns`, `end_timestamp_ns`, `is_final`, `confidence`, `language`, `emitted_at_ns`; finals also carry `turn_id`. Finals dropped as duplicates/echo are **not** sent |
+| `conversation.updated` | `{"kind": "created" \| "updated", "turn": {id, speaker, text, timestamp_ns, end_timestamp_ns, language, revision}, "context": {turns, window_turns, window_tokens, has_summary}}` or `{"kind": "cleared"}`. `updated` means later segments were merged into the turn (`revision` increases); clients replace by `id` and ignore lower revisions |
+| `history.listed` | `{"sessions": [{id, started_at, ended_at, title, utterance_count}]}` |
+| `history.deleted` | `{"session_id": uuid \| null, "deleted": int}` |
 | `model.loading` / `model.ready` | `kind`, `source` |
 | `diagnostics.updated` | `metrics` (counters/gauges/histogram summaries; never content) |
 | `runtime.error` | `error` object; no stack traces |
 
-Events listed in the registry but not yet produced (`suggestion.*`, `draft.*`, `conversation.updated`,
-`model.unloaded`) are reserved for Phases 4–6.
+Events listed in the registry but not yet produced (`suggestion.*`, `draft.*`, `model.unloaded`)
+are reserved for Phases 4–6.
 
 ## Binary audio frames (client → runtime)
 

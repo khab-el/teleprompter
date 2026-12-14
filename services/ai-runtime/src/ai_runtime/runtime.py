@@ -24,14 +24,21 @@ from ai_runtime.contracts.events import (
     ClientEvent,
     ErrorCode,
     ErrorInfo,
+    HistoryDeletePayload,
     InboundMessage,
     PingPayload,
     ProtocolError,
     RuntimeEvent,
     SessionStartPayload,
+    SettingsUpdatePayload,
     make_event,
 )
+from ai_runtime.conversation.aggregator import TranscriptAggregator
+from ai_runtime.conversation.context import ConversationContext, LLMSummarizer, Summarizer, TruncatingSummarizer
+from ai_runtime.conversation.pipeline import ConversationPipeline
 from ai_runtime.diagnostics.metrics import Metrics
+from ai_runtime.llm.base import LLMProvider
+from ai_runtime.persistence.store import HistoryStore
 
 log = logging.getLogger(__name__)
 
@@ -55,15 +62,17 @@ class SourceStats:
 
 
 class Session:
-    def __init__(self, session_id: UUID, persist_history: bool, config: RuntimeConfig, metrics: Metrics) -> None:
+    def __init__(
+        self, session_id: UUID, config: RuntimeConfig, metrics: Metrics, pipeline: ConversationPipeline
+    ) -> None:
         self.id = session_id
-        self.persist_history = persist_history
+        self.pipeline = pipeline
         self.started_ns = time.monotonic_ns()
         self.active_sources: set[Source] = set()
         self.queues = {s: BoundedAudioQueue(s, config.audio_queue_max_chunks, metrics) for s in SOURCES}
         self.trackers = {s: SequenceTracker() for s in SOURCES}
         self.stats = {s: SourceStats() for s in SOURCES}
-        self.recognizers: dict[Source, SpeechRecognizer | None] = {}
+        self.recognizers: dict[Source, asyncio.Task[SpeechRecognizer | None]] = {}
         self.tasks: list[asyncio.Task[None]] = []
 
 
@@ -73,10 +82,16 @@ class Runtime:
         config: RuntimeConfig | None = None,
         recognizer_factory: RecognizerFactory | None = None,
         metrics: Metrics | None = None,
+        history_store: HistoryStore | None = None,
+        llm_provider: LLMProvider | None = None,
     ) -> None:
         self.config = config or RuntimeConfig()
         self.metrics = metrics or Metrics()
         self._recognizer_factory = recognizer_factory or SherpaRecognizerFactory(self.config, self.metrics)
+        # The store opens its database lazily, on first use.
+        self.history = history_store or HistoryStore(self.config.history_db)
+        self._llm = llm_provider
+        self.settings = {"persist_history": False, "persist_transcripts": False}
         self._emit: Emit | None = None
         self.session: Session | None = None
         self._started_ns = time.monotonic_ns()
@@ -147,11 +162,20 @@ class Runtime:
             await self.send_health(ping_timestamp_ns=message.payload.client_timestamp_ns)
         elif event is ClientEvent.SESSION_START:
             assert isinstance(message.payload, SessionStartPayload)
-            await self.start_session(message.envelope.session_id, message.payload.persist_history)
+            await self.start_session(
+                message.envelope.session_id, message.payload.persist_history, message.payload.persist_transcripts
+            )
         elif event is ClientEvent.SESSION_STOP:
             await self.stop_session()
         elif event in (ClientEvent.AUDIO_START, ClientEvent.AUDIO_STOP):
             await self._audio_control(event, message.payload.source)  # type: ignore[attr-defined]
+        elif event is ClientEvent.CONVERSATION_CLEAR:
+            await self.clear_conversation()
+        elif event is ClientEvent.SETTINGS_UPDATE:
+            assert isinstance(message.payload, SettingsUpdatePayload)
+            await self.update_settings(message.payload)
+        elif event in (ClientEvent.HISTORY_LIST, ClientEvent.HISTORY_DELETE, ClientEvent.HISTORY_CLEAR):
+            await self._history_command(event, message.payload)
         else:
             await self.send_error(
                 ErrorCode.UNKNOWN_EVENT, f"Event '{event.value}' is not implemented in this runtime build"
@@ -187,15 +211,111 @@ class Runtime:
 
     # ---- sessions -------------------------------------------------------------
 
-    async def start_session(self, session_id: UUID | None, persist_history: bool) -> None:
+    async def start_session(
+        self, session_id: UUID | None, persist_history: bool = False, persist_transcripts: bool = False
+    ) -> None:
         if self.session is not None:
             await self.stop_session()
         sid = session_id or uuid.uuid4()
-        session = Session(sid, persist_history, self.config, self.metrics)
+        self.settings.update(persist_history=persist_history, persist_transcripts=persist_transcripts)
+        pipeline = ConversationPipeline(
+            str(sid),
+            TranscriptAggregator(self.config.aggregator),
+            ConversationContext(self.config.context, summarizer=self._make_summarizer()),
+            self.metrics,
+            store=self.history,
+            persist_history=persist_history,
+            persist_transcripts=persist_transcripts,
+        )
+        try:
+            await pipeline.start()
+        except Exception:  # noqa: BLE001
+            log.exception("history unavailable; continuing without persistence")
+            await self.send_error(ErrorCode.HISTORY_UNAVAILABLE, "Session history could not be opened")
+            await pipeline.set_persistence(False, False)
+        session = Session(sid, self.config, self.metrics, pipeline)
         self.session = session
         for source in SOURCES:
             session.tasks.append(asyncio.create_task(self._process_source(session, source), name=f"asr-{source}"))
-        await self.send(RuntimeEvent.SESSION_STARTED, session_id=sid, payload={"persist_history": persist_history})
+        await self.send(
+            RuntimeEvent.SESSION_STARTED,
+            session_id=sid,
+            payload={"persist_history": pipeline.persist_history, "persist_transcripts": persist_transcripts},
+        )
+        # Load ASR now so the first utterance is not delayed by model loading.
+        for source in self.config.preload_sources:
+            if source in SOURCES:
+                self._recognizer_task(session, source)  # type: ignore[arg-type]
+
+    def _make_summarizer(self) -> Summarizer:
+        if self.config.summarizer == "llm":
+            llm = self._llm_provider()
+            if llm is not None:
+                return LLMSummarizer(llm)
+        return TruncatingSummarizer(self.config.context.max_summary_tokens)
+
+    def _llm_provider(self) -> LLMProvider | None:
+        if self._llm is None:
+            path = self.config.llm_model_path()
+            if path is None or not (path / "config.json").is_file():
+                return None
+            from ai_runtime.llm.mlx_provider import MLXProvider
+
+            self._llm = MLXProvider(path, timeout_s=self.config.llm_timeout_s)
+        return self._llm
+
+    async def clear_conversation(self) -> None:
+        session = self.session
+        if session is None:
+            await self.send_error(ErrorCode.NO_ACTIVE_SESSION, "conversation.clear requires an active session")
+            return
+        session.pipeline.clear()
+        await self.send(RuntimeEvent.CONVERSATION_UPDATED, session_id=session.id, payload={"kind": "cleared"})
+
+    async def update_settings(self, payload: SettingsUpdatePayload) -> None:
+        if payload.persist_history is not None:
+            self.settings["persist_history"] = payload.persist_history
+        if payload.persist_transcripts is not None:
+            self.settings["persist_transcripts"] = payload.persist_transcripts
+        if self.session is not None:
+            try:
+                await self.session.pipeline.set_persistence(payload.persist_history, payload.persist_transcripts)
+            except Exception:  # noqa: BLE001
+                log.exception("history unavailable")
+                await self.send_error(ErrorCode.HISTORY_UNAVAILABLE, "Session history could not be opened")
+
+    async def _history_command(self, event: ClientEvent, payload: Any) -> None:
+        try:
+            if event is ClientEvent.HISTORY_LIST:
+                records = await self.history.list_sessions() if self.history.exists() else []
+                await self.send(
+                    RuntimeEvent.HISTORY_LISTED,
+                    payload={
+                        "sessions": [
+                            {
+                                "id": r.id,
+                                "started_at": r.started_at,
+                                "ended_at": r.ended_at,
+                                "title": r.title,
+                                "utterance_count": r.utterance_count,
+                            }
+                            for r in records
+                        ]
+                    },
+                )
+            elif event is ClientEvent.HISTORY_DELETE:
+                assert isinstance(payload, HistoryDeletePayload)
+                deleted = await self.history.delete_session(str(payload.session_id)) if self.history.exists() else False
+                await self.send(
+                    RuntimeEvent.HISTORY_DELETED,
+                    payload={"session_id": str(payload.session_id), "deleted": int(deleted)},
+                )
+            else:
+                count = await self.history.delete_all() if self.history.exists() else 0
+                await self.send(RuntimeEvent.HISTORY_DELETED, payload={"session_id": None, "deleted": count})
+        except Exception:  # noqa: BLE001
+            log.exception("history command failed")
+            await self.send_error(ErrorCode.HISTORY_UNAVAILABLE, "Session history is unavailable")
 
     async def stop_session(self) -> None:
         session = self.session
@@ -205,10 +325,11 @@ class Runtime:
         for source in SOURCES:
             session.queues[source].close()
         await asyncio.gather(*session.tasks, return_exceptions=True)
-        for source, recognizer in session.recognizers.items():
-            if recognizer is None:
-                continue
+        for source, task in session.recognizers.items():
             try:
+                recognizer = await task
+                if recognizer is None:
+                    continue
                 for event in await recognizer.flush():
                     await self._emit_transcript(session, event)
                 await recognizer.close()
@@ -216,6 +337,7 @@ class Runtime:
                 log.exception("recognizer shutdown failed", extra={"fields": {"source": source}})
         for source in SOURCES:
             session.queues[source].clear()
+        await session.pipeline.stop()
         await self.send(
             RuntimeEvent.SESSION_STOPPED,
             session_id=session.id,
@@ -235,9 +357,15 @@ class Runtime:
             session.queues[source].clear()
         await self._send_audio_status(session)
 
-    async def _ensure_recognizer(self, session: Session, source: Source) -> SpeechRecognizer | None:
-        if source in session.recognizers:
-            return session.recognizers[source]
+    def _recognizer_task(self, session: Session, source: Source) -> asyncio.Task[SpeechRecognizer | None]:
+        """Single-flight recognizer creation shared by preload and the processing loop."""
+        task = session.recognizers.get(source)
+        if task is None:
+            task = asyncio.create_task(self._create_recognizer(session, source), name=f"asr-load-{source}")
+            session.recognizers[source] = task
+        return task
+
+    async def _create_recognizer(self, session: Session, source: Source) -> SpeechRecognizer | None:
         recognizer: SpeechRecognizer | None = None
         try:
             await self.send(
@@ -255,7 +383,6 @@ class Runtime:
         except Exception:  # noqa: BLE001
             log.exception("ASR initialization failed")
             await self.send_error(ErrorCode.ASR_FAILURE, "Speech recognition failed to initialize")
-        session.recognizers[source] = recognizer
         return recognizer
 
     async def _process_source(self, session: Session, source: Source) -> None:
@@ -267,7 +394,7 @@ class Runtime:
             if chunk is None:
                 return
             if not initialized:
-                recognizer = await self._ensure_recognizer(session, source)
+                recognizer = await self._recognizer_task(session, source)
                 initialized = True
             session.stats[source].processed += 1
             self.metrics.inc("audio_chunks_processed_total", source=source)
@@ -283,20 +410,44 @@ class Runtime:
                 await self._emit_transcript(session, event)
 
     async def _emit_transcript(self, session: Session, event: TranscriptEvent) -> None:
+        result = None
+        if event.is_final:
+            result = await session.pipeline.on_transcript(event)
+            if result is None:
+                return  # duplicate or echo: never shown twice
+        payload = {
+            "source": event.source,
+            "text": event.text,
+            "start_timestamp_ns": event.start_timestamp_ns,
+            "end_timestamp_ns": event.end_timestamp_ns,
+            "is_final": event.is_final,
+            "confidence": event.confidence,
+            "language": event.language,
+            "emitted_at_ns": time.monotonic_ns(),
+        }
+        if result is not None:
+            payload["turn_id"] = result.turn.id
         await self.send(
             RuntimeEvent.TRANSCRIPT_FINAL if event.is_final else RuntimeEvent.TRANSCRIPT_PARTIAL,
             session_id=session.id,
-            payload={
-                "source": event.source,
-                "text": event.text,
-                "start_timestamp_ns": event.start_timestamp_ns,
-                "end_timestamp_ns": event.end_timestamp_ns,
-                "is_final": event.is_final,
-                "confidence": event.confidence,
-                "language": event.language,
-                "emitted_at_ns": time.monotonic_ns(),
-            },
+            payload=payload,
         )
+        if result is not None:
+            window = session.pipeline.context.window()
+            await self.send(
+                RuntimeEvent.CONVERSATION_UPDATED,
+                session_id=session.id,
+                payload={
+                    "kind": result.kind,
+                    "turn": result.turn.model_dump(),
+                    "context": {
+                        "turns": len(session.pipeline.context.turns),
+                        "window_turns": len(window.recent),
+                        "window_tokens": window.tokens,
+                        "has_summary": window.summary is not None,
+                    },
+                },
+            )
 
     # ---- periodic status ------------------------------------------------------
 
@@ -343,6 +494,11 @@ class Runtime:
 
     async def close(self) -> None:
         await self.stop_session()
+        if self.history.exists():
+            await self.history.close()
+        close_llm = getattr(self._llm, "close", None)
+        if close_llm is not None:
+            await close_llm()
         for task in self._background:
             task.cancel()
         await asyncio.gather(*self._background, return_exceptions=True)

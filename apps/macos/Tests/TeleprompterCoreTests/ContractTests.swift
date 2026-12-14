@@ -36,6 +36,15 @@ private func loadJSON(_ path: String) throws -> Any {
         #expect(try Envelope.decode(health).payload["ping_timestamp_ns"]?.uint64Value == 1000)
     }
 
+    @Test func conversationUpdatedFixtureFeedsConversationLog() throws {
+        let messages = try #require(try loadJSON("fixtures/runtime_messages.json") as? [[String: Any]])
+        let fixture = try #require(messages.first { $0["event"] as? String == "conversation.updated" })
+        let text = String(decoding: try JSONSerialization.data(withJSONObject: fixture), as: UTF8.self)
+        var log = ConversationLog()
+        do { let ok = log.apply(try Envelope.decode(text)); #expect(ok) }
+        #expect(log.turns.first?.revision == 1)
+    }
+
     @Test func rejectsUnknownProtocolVersion() {
         let text = #"{"protocol_version": 2, "event": "runtime.ready", "timestamp_ns": 1}"#
         #expect(throws: ProtocolDecodingError.unsupportedVersion(2)) { try Envelope.decode(text) }

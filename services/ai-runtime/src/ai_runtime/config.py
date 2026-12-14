@@ -2,8 +2,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Literal
 
 from ai_runtime.asr.sherpa import VadConfig, default_models_dir
+from ai_runtime.conversation.aggregator import AggregatorConfig
+from ai_runtime.conversation.context import ContextConfig
 
 
 @dataclass(slots=True)
@@ -21,3 +24,17 @@ class RuntimeConfig:
     audio_queue_max_chunks: int = 50
     audio_status_interval_s: float = 1.0
     health_interval_s: float = 5.0
+    # Recognizers loaded as soon as a session starts (others load on first audio).
+    preload_sources: tuple[str, ...] = ("remote",)
+    aggregator: AggregatorConfig = field(default_factory=AggregatorConfig)
+    context: ContextConfig = field(default_factory=ContextConfig)
+    # "llm" uses the local LLM when its model is installed, otherwise falls back to truncation.
+    summarizer: Literal["llm", "truncate"] = "llm"
+    llm_model: str | None = "Qwen3-4B-4bit"
+    llm_timeout_s: float = 30.0
+    history_db: Path | None = None  # None -> default_history_path()
+
+    def llm_model_path(self) -> Path | None:
+        if self.llm_model is None:
+            return None
+        return self.models_dir / "llm" / self.llm_model

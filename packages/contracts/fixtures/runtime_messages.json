@@ -1,6 +1,90 @@
 [
-  {"protocol_version": 1, "event": "runtime.ready", "timestamp_ns": 10, "payload": {"protocol_version": 1, "pid": 123, "active_session": null}},
-  {"protocol_version": 1, "event": "runtime.error", "timestamp_ns": 11, "error": {"code": "ASR_MODEL_NOT_FOUND", "message": "Speech recognition model is unavailable", "recoverable": true}},
-  {"protocol_version": 1, "event": "transcript.final", "session_id": "6f1c2b7e-3d4a-4f5b-9c8d-0e1f2a3b4c5d", "timestamp_ns": 12, "payload": {"source": "remote", "text": "Could you tell me more?", "start_timestamp_ns": 1, "end_timestamp_ns": 2, "is_final": true, "confidence": null, "language": "en", "emitted_at_ns": 3}},
-  {"protocol_version": 1, "event": "runtime.health", "timestamp_ns": 13, "payload": {"uptime_ms": 5, "rss_bytes": 1024, "cpu_percent": 1.5, "session_active": false, "ping_timestamp_ns": 1000}}
+  {
+    "protocol_version": 1,
+    "event": "runtime.ready",
+    "timestamp_ns": 10,
+    "payload": {
+      "protocol_version": 1,
+      "pid": 123,
+      "active_session": null
+    }
+  },
+  {
+    "protocol_version": 1,
+    "event": "runtime.error",
+    "timestamp_ns": 11,
+    "error": {
+      "code": "ASR_MODEL_NOT_FOUND",
+      "message": "Speech recognition model is unavailable",
+      "recoverable": true
+    }
+  },
+  {
+    "protocol_version": 1,
+    "event": "transcript.final",
+    "session_id": "6f1c2b7e-3d4a-4f5b-9c8d-0e1f2a3b4c5d",
+    "timestamp_ns": 12,
+    "payload": {
+      "source": "remote",
+      "text": "Could you tell me more?",
+      "start_timestamp_ns": 1,
+      "end_timestamp_ns": 2,
+      "is_final": true,
+      "confidence": null,
+      "language": "en",
+      "emitted_at_ns": 3
+    }
+  },
+  {
+    "protocol_version": 1,
+    "event": "runtime.health",
+    "timestamp_ns": 13,
+    "payload": {
+      "uptime_ms": 5,
+      "rss_bytes": 1024,
+      "cpu_percent": 1.5,
+      "session_active": false,
+      "ping_timestamp_ns": 1000
+    }
+  },
+  {
+    "protocol_version": 1,
+    "event": "conversation.updated",
+    "session_id": "6f1c2b7e-3d4a-4f5b-9c8d-0e1f2a3b4c5d",
+    "timestamp_ns": 14,
+    "payload": {
+      "kind": "updated",
+      "turn": {
+        "id": "t1",
+        "speaker": "remote",
+        "text": "Could you tell me more",
+        "timestamp_ns": 1,
+        "end_timestamp_ns": 2,
+        "language": "en",
+        "revision": 1
+      },
+      "context": {
+        "turns": 1,
+        "window_turns": 1,
+        "window_tokens": 7,
+        "has_summary": false
+      }
+    }
+  },
+  {
+    "protocol_version": 1,
+    "event": "history.listed",
+    "timestamp_ns": 15,
+    "payload": {
+      "sessions": [
+        {
+          "id": "6f1c2b7e-3d4a-4f5b-9c8d-0e1f2a3b4c5d",
+          "started_at": "2026-12-14T09:00:00+00:00",
+          "ended_at": null,
+          "title": null,
+          "utterance_count": 3
+        }
+      ]
+    }
+  }
 ]

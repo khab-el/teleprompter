@@ -26,6 +26,9 @@ public enum ClientEvent: String, CaseIterable, Sendable {
     case suggestionSelect = "suggestion.select"
     case settingsUpdate = "settings.update"
     case conversationClear = "conversation.clear"
+    case historyList = "history.list"
+    case historyDelete = "history.delete"
+    case historyClear = "history.clear"
 }
 
 public enum RuntimeEventName: String, CaseIterable, Sendable {
@@ -48,6 +51,8 @@ public enum RuntimeEventName: String, CaseIterable, Sendable {
     case modelReady = "model.ready"
     case modelUnloaded = "model.unloaded"
     case diagnosticsUpdated = "diagnostics.updated"
+    case historyListed = "history.listed"
+    case historyDeleted = "history.deleted"
 }
 
 public enum ErrorCode: String, CaseIterable, Sendable {
@@ -68,6 +73,7 @@ public enum ErrorCode: String, CaseIterable, Sendable {
     case llmTimeout = "LLM_TIMEOUT"
     case invalidModelOutput = "INVALID_MODEL_OUTPUT"
     case internalError = "INTERNAL_ERROR"
+    case historyUnavailable = "HISTORY_UNAVAILABLE"
 }
 
 /// Minimal JSON value used for event payloads.

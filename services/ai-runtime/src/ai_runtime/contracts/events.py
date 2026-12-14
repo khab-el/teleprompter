@@ -36,6 +36,9 @@ class ClientEvent(StrEnum):
     SUGGESTION_SELECT = "suggestion.select"
     SETTINGS_UPDATE = "settings.update"
     CONVERSATION_CLEAR = "conversation.clear"
+    HISTORY_LIST = "history.list"
+    HISTORY_DELETE = "history.delete"
+    HISTORY_CLEAR = "history.clear"
 
 
 class RuntimeEvent(StrEnum):
@@ -58,6 +61,8 @@ class RuntimeEvent(StrEnum):
     MODEL_READY = "model.ready"
     MODEL_UNLOADED = "model.unloaded"
     DIAGNOSTICS_UPDATED = "diagnostics.updated"
+    HISTORY_LISTED = "history.listed"
+    HISTORY_DELETED = "history.deleted"
 
 
 class ErrorCode(StrEnum):
@@ -80,6 +85,7 @@ class ErrorCode(StrEnum):
     LLM_TIMEOUT = "LLM_TIMEOUT"
     INVALID_MODEL_OUTPUT = "INVALID_MODEL_OUTPUT"
     INTERNAL_ERROR = "INTERNAL_ERROR"
+    HISTORY_UNAVAILABLE = "HISTORY_UNAVAILABLE"
 
 
 class ErrorInfo(BaseModel):
@@ -108,6 +114,7 @@ class SessionStartPayload(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     persist_history: bool = False
+    persist_transcripts: bool = False
 
 
 class AudioControlPayload(BaseModel):
@@ -142,7 +149,14 @@ class SettingsUpdatePayload(BaseModel):
     llm_temperature: float | None = Field(default=None, ge=0.0, le=2.0)
     llm_max_tokens: int | None = Field(default=None, ge=16, le=2048)
     persist_history: bool | None = None
+    persist_transcripts: bool | None = None
     vad_min_silence_ms: int | None = Field(default=None, ge=100, le=5000)
+
+
+class HistoryDeletePayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    session_id: UUID
 
 
 class EmptyPayload(BaseModel):
@@ -159,6 +173,7 @@ INBOUND_PAYLOADS: dict[ClientEvent, type[BaseModel]] = {
     ClientEvent.SUGGESTION_SELECT: SuggestionRefPayload,
     ClientEvent.RUNTIME_PING: PingPayload,
     ClientEvent.SETTINGS_UPDATE: SettingsUpdatePayload,
+    ClientEvent.HISTORY_DELETE: HistoryDeletePayload,
 }
 
 

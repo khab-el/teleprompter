@@ -1,10 +1,90 @@
 [
-  {"protocol_version": 1, "event": "runtime.start", "timestamp_ns": 1},
-  {"protocol_version": 1, "event": "runtime.ping", "timestamp_ns": 1, "payload": {"client_timestamp_ns": 1000}},
-  {"protocol_version": 1, "event": "session.start", "session_id": "6f1c2b7e-3d4a-4f5b-9c8d-0e1f2a3b4c5d", "timestamp_ns": 2, "payload": {"persist_history": false}},
-  {"protocol_version": 1, "event": "audio.start", "session_id": "6f1c2b7e-3d4a-4f5b-9c8d-0e1f2a3b4c5d", "timestamp_ns": 3, "payload": {"source": "remote"}},
-  {"protocol_version": 1, "event": "audio.stop", "session_id": "6f1c2b7e-3d4a-4f5b-9c8d-0e1f2a3b4c5d", "timestamp_ns": 4, "payload": {"source": "local"}},
-  {"protocol_version": 1, "event": "draft.submit", "session_id": "6f1c2b7e-3d4a-4f5b-9c8d-0e1f2a3b4c5d", "timestamp_ns": 5, "payload": {"text": "Привет"}},
-  {"protocol_version": 1, "event": "settings.update", "timestamp_ns": 6, "payload": {"llm_temperature": 0.3}},
-  {"protocol_version": 1, "event": "session.stop", "session_id": "6f1c2b7e-3d4a-4f5b-9c8d-0e1f2a3b4c5d", "timestamp_ns": 7}
+  {
+    "protocol_version": 1,
+    "event": "runtime.start",
+    "timestamp_ns": 1
+  },
+  {
+    "protocol_version": 1,
+    "event": "runtime.ping",
+    "timestamp_ns": 1,
+    "payload": {
+      "client_timestamp_ns": 1000
+    }
+  },
+  {
+    "protocol_version": 1,
+    "event": "session.start",
+    "session_id": "6f1c2b7e-3d4a-4f5b-9c8d-0e1f2a3b4c5d",
+    "timestamp_ns": 2,
+    "payload": {
+      "persist_history": false,
+      "persist_transcripts": false
+    }
+  },
+  {
+    "protocol_version": 1,
+    "event": "audio.start",
+    "session_id": "6f1c2b7e-3d4a-4f5b-9c8d-0e1f2a3b4c5d",
+    "timestamp_ns": 3,
+    "payload": {
+      "source": "remote"
+    }
+  },
+  {
+    "protocol_version": 1,
+    "event": "audio.stop",
+    "session_id": "6f1c2b7e-3d4a-4f5b-9c8d-0e1f2a3b4c5d",
+    "timestamp_ns": 4,
+    "payload": {
+      "source": "local"
+    }
+  },
+  {
+    "protocol_version": 1,
+    "event": "draft.submit",
+    "session_id": "6f1c2b7e-3d4a-4f5b-9c8d-0e1f2a3b4c5d",
+    "timestamp_ns": 5,
+    "payload": {
+      "text": "Привет"
+    }
+  },
+  {
+    "protocol_version": 1,
+    "event": "settings.update",
+    "timestamp_ns": 6,
+    "payload": {
+      "llm_temperature": 0.3
+    }
+  },
+  {
+    "protocol_version": 1,
+    "event": "session.stop",
+    "session_id": "6f1c2b7e-3d4a-4f5b-9c8d-0e1f2a3b4c5d",
+    "timestamp_ns": 7
+  },
+  {
+    "protocol_version": 1,
+    "event": "conversation.clear",
+    "session_id": "6f1c2b7e-3d4a-4f5b-9c8d-0e1f2a3b4c5d",
+    "timestamp_ns": 8
+  },
+  {
+    "protocol_version": 1,
+    "event": "history.list",
+    "timestamp_ns": 9
+  },
+  {
+    "protocol_version": 1,
+    "event": "history.delete",
+    "timestamp_ns": 10,
+    "payload": {
+      "session_id": "6f1c2b7e-3d4a-4f5b-9c8d-0e1f2a3b4c5d"
+    }
+  },
+  {
+    "protocol_version": 1,
+    "event": "history.clear",
+    "timestamp_ns": 11
+  }
 ]

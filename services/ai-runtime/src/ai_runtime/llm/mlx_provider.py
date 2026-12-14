@@ -28,16 +28,24 @@ class MLXProvider:
         max_context_tokens: int = 8192,
         enable_thinking: bool = False,
         reuse_prefix_cache: bool = True,
+        cache_slots: int = 2,
+        min_reuse_tokens: int = 64,
     ) -> None:
         self.model_path = Path(model_path).expanduser()
         self.timeout_s = timeout_s
         self.max_context_tokens = max_context_tokens
         self.enable_thinking = enable_thinking
         self.reuse_prefix_cache = reuse_prefix_cache
-        # KV cache of the previous request; the system prompt and earlier transcript are a
-        # shared prefix, so only the new suffix has to be prefilled.
+        # KV caches of recent requests. Prompts of the same kind (suggestions, summaries, drafts)
+        # share a long prefix, so only the new suffix has to be prefilled. Several slots keep one
+        # prompt kind from evicting another's cache. The active slot is `_cache`.
+        self.cache_slots = max(1, cache_slots)
+        # Every chat prompt shares a few template tokens; reusing (and trimming) a slot for such a
+        # short match would destroy another prompt kind's cache for no gain.
+        self.min_reuse_tokens = max(1, min_reuse_tokens)
         self._cache: Any = None
         self._cache_tokens: list[int] = []
+        self._parked: list[tuple[Any, list[int]]] = []  # least recently used first
         # MLX streams are thread-local: load and generate on one dedicated thread.
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="mlx")
         self._model: Any = None
@@ -79,6 +87,7 @@ class MLXProvider:
         self._tokenizer = None
         self._cache = None
         self._cache_tokens = []
+        self._parked = []
         gc.collect()
         mx.clear_cache()
 
@@ -182,6 +191,7 @@ class MLXProvider:
         if not self.reuse_prefix_cache:
             self._cache = make_cache(self._model)
             return 0
+        self._select_slot(tokens)
         common = 0
         if self._cache is not None and can_trim(self._cache):
             limit = min(len(tokens) - 1, len(self._cache_tokens))
@@ -193,6 +203,22 @@ class MLXProvider:
         if common == 0:
             self._cache = make_cache(self._model)
         return common
+
+    def _select_slot(self, tokens: list[int]) -> None:
+        """Activates the cache slot sharing the longest prefix with `tokens` (LRU eviction)."""
+        if self._cache is not None:
+            self._parked.append((self._cache, self._cache_tokens))
+        best, best_len = None, 0
+        for i, (_, cached) in enumerate(self._parked):
+            length = _common_prefix(tokens, cached)
+            if length >= self.min_reuse_tokens and length > best_len:
+                best, best_len = i, length
+        if best is None:
+            self._cache, self._cache_tokens = None, []
+        else:
+            self._cache, self._cache_tokens = self._parked.pop(best)
+        while len(self._parked) > self.cache_slots - 1:
+            self._parked.pop(0)
 
     def _cache_offset(self) -> int | None:
         if not self._cache:
@@ -206,3 +232,11 @@ class MLXProvider:
     async def close(self) -> None:
         await self.unload()
         self._executor.shutdown(wait=True)
+
+
+def _common_prefix(a: list[int], b: list[int]) -> int:
+    n = min(len(a), len(b))
+    i = 0
+    while i < n and a[i] == b[i]:
+        i += 1
+    return i

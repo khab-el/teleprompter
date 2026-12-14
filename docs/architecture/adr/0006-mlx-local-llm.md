@@ -19,6 +19,9 @@ personal facts, and fit next to ASR in 16 GB unified memory.
 - **Prefix KV-cache reuse**: the system prompt (~825 tokens) and earlier transcript are a stable
   prefix; the provider trims the cache to the longest common token prefix and prefills only the suffix.
 - JSON field order puts `primary_response` first so the UI can stream it (Phase 4).
+- The provider keeps **2 LRU cache slots** and only reuses a slot sharing ≥ 64 prefix tokens, so
+  context summaries (different system prompt) do not evict the suggestion cache. Measured: suggestion
+  TTFT after a summary call 235 ms with slots vs 2.5 s when the single cache was overwritten.
 
 ## Measurements (M1 Pro 16 GB, benchmarks/reports/llm-2026-12-13-*.md)
 

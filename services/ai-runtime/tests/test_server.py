@@ -10,6 +10,7 @@ from ai_runtime.api.server import TOKEN_HEADER, RuntimeServer
 from ai_runtime.asr.base import TranscriptEvent
 from ai_runtime.config import RuntimeConfig
 from ai_runtime.contracts.audio_frame import encode_audio_frame
+from ai_runtime.persistence.store import HistoryStore
 from ai_runtime.runtime import Runtime
 
 TOKEN = "t" * 40
@@ -40,10 +41,60 @@ class EchoRecognizer:
         pass
 
 
+class ScriptedRecognizer:
+    """Emits the next scripted final segment for every audio chunk."""
+
+    def __init__(self, session_id: str, source: str, script: list[tuple[str, int, int]]) -> None:
+        self.session_id = session_id
+        self.source = source
+        self.script = list(script)
+
+    async def start(self) -> None:
+        pass
+
+    async def process_audio(self, chunk):
+        if not self.script:
+            return []
+        text, start_ms, end_ms = self.script.pop(0)
+        return [TranscriptEvent(self.session_id, self.source, text, start_ms * 10**6, end_ms * 10**6, True, None, "en")]
+
+    async def flush(self):
+        return []
+
+    async def close(self) -> None:
+        pass
+
+
+def make_config() -> RuntimeConfig:
+    return RuntimeConfig(audio_status_interval_s=0.05, health_interval_s=60, summarizer="truncate")
+
+
 @pytest.fixture
-async def server():
-    config = RuntimeConfig(audio_status_interval_s=0.05, health_interval_s=60)
-    runtime = Runtime(config, recognizer_factory=lambda sid, src: EchoRecognizer(sid, src))
+async def server(tmp_path):
+    runtime = Runtime(
+        make_config(),
+        recognizer_factory=lambda sid, src: EchoRecognizer(sid, src),
+        history_store=HistoryStore(tmp_path / "history.sqlite"),
+    )
+    srv = RuntimeServer(runtime, TOKEN)
+    await srv.start()
+    yield srv
+    await srv.close()
+
+
+@pytest.fixture
+async def scripted(tmp_path):
+    script = [
+        ("Could you tell me more about", 0, 1500),
+        ("your experience with Kafka?", 1800, 3000),
+        ("your experience with Kafka?", 2900, 3100),  # overlapping duplicate
+        ("Sure.", 5000, 5500),
+    ]
+    runtime = Runtime(
+        make_config(),
+        recognizer_factory=lambda sid, src: ScriptedRecognizer(sid, src, script),
+        history_store=HistoryStore(tmp_path / "history.sqlite"),
+    )
     srv = RuntimeServer(runtime, TOKEN)
     await srv.start()
     yield srv
@@ -81,7 +132,7 @@ async def test_rejects_missing_or_wrong_token(server):
 
 def test_refuses_non_loopback_bind():
     with pytest.raises(ValueError):
-        RuntimeServer(Runtime(), TOKEN, host="0.0.0.0")
+        RuntimeServer(Runtime(make_config()), TOKEN, host="0.0.0.0")
 
 
 async def test_audio_pipeline_end_to_end(server):
@@ -158,3 +209,121 @@ async def test_reconnect_keeps_session(server):
         assert ready["payload"]["active_session"] == str(sid)
         await asyncio.wait_for(first.wait_closed(), 2)
         assert first.close_code == 4000
+
+
+async def collect(ws, until: str, wait_s: float = 2.0) -> list[dict]:
+    out = []
+
+    async def _loop():
+        while True:
+            data = json.loads(await ws.recv())
+            out.append(data)
+            if data["event"] == until:
+                return
+
+    await asyncio.wait_for(_loop(), wait_s)
+    return out
+
+
+async def stream_chunks(ws, sid, n: int, source: str = "remote") -> None:
+    for seq in range(n):
+        await ws.send(
+            encode_audio_frame(session_id=sid, source=source, sequence_id=seq, timestamp_ns=seq, samples=SAMPLES)
+        )
+
+
+async def test_conversation_turns_are_merged_and_deduplicated(scripted):
+    sid = uuid.uuid4()
+    async with connect(url(scripted), additional_headers={TOKEN_HEADER: TOKEN}) as ws:
+        await recv_until(ws, "runtime.ready")
+        await ws.send(msg("session.start", sid))
+        await ws.send(msg("audio.start", sid, source="remote"))
+        await stream_chunks(ws, sid, 4)
+        await ws.send(msg("session.stop", sid))
+        events = await collect(ws, "session.stopped")
+
+    finals = [e["payload"]["text"] for e in events if e["event"] == "transcript.final"]
+    assert finals == ["Could you tell me more about", "your experience with Kafka?", "Sure."]
+    updates = [e["payload"] for e in events if e["event"] == "conversation.updated"]
+    assert [u["kind"] for u in updates] == ["created", "updated", "created"]
+    assert updates[1]["turn"]["text"] == "Could you tell me more about your experience with Kafka?"
+    assert updates[1]["turn"]["id"] == updates[0]["turn"]["id"]
+    assert updates[2]["context"]["turns"] == 2
+    final_turn_ids = [e["payload"]["turn_id"] for e in events if e["event"] == "transcript.final"]
+    assert final_turn_ids[0] == final_turn_ids[1] != final_turn_ids[2]
+
+
+async def test_history_is_not_written_unless_enabled(scripted, tmp_path):
+    db = tmp_path / "history.sqlite"
+    sid = uuid.uuid4()
+    async with connect(url(scripted), additional_headers={TOKEN_HEADER: TOKEN}) as ws:
+        await recv_until(ws, "runtime.ready")
+        await ws.send(msg("session.start", sid))
+        await ws.send(msg("audio.start", sid, source="remote"))
+        await stream_chunks(ws, sid, 4)
+        await ws.send(msg("session.stop", sid))
+        await recv_until(ws, "session.stopped")
+        await ws.send(msg("history.list"))
+        assert (await recv_until(ws, "history.listed"))["payload"]["sessions"] == []
+    assert not db.exists()
+
+
+async def test_history_persistence_list_and_delete(scripted):
+    sid = uuid.uuid4()
+    async with connect(url(scripted), additional_headers={TOKEN_HEADER: TOKEN}) as ws:
+        await recv_until(ws, "runtime.ready")
+        await ws.send(msg("session.start", sid, persist_history=True, persist_transcripts=True))
+        started = await recv_until(ws, "session.started")
+        assert started["payload"] == {"persist_history": True, "persist_transcripts": True}
+        await ws.send(msg("audio.start", sid, source="remote"))
+        await stream_chunks(ws, sid, 4)
+        await ws.send(msg("session.stop", sid))
+        await recv_until(ws, "session.stopped")
+
+        store = scripted.runtime.history
+        texts = [t.text for t in await store.utterances(str(sid))]
+        assert texts == ["Could you tell me more about your experience with Kafka?", "Sure."]
+
+        await ws.send(msg("history.list"))
+        sessions = (await recv_until(ws, "history.listed"))["payload"]["sessions"]
+        assert [(s["id"], s["utterance_count"]) for s in sessions] == [(str(sid), 2)]
+
+        await ws.send(
+            json.dumps(
+                {
+                    "protocol_version": 1,
+                    "event": "history.delete",
+                    "timestamp_ns": 1,
+                    "payload": {"session_id": str(sid)},
+                }
+            )
+        )
+        assert (await recv_until(ws, "history.deleted"))["payload"] == {"session_id": str(sid), "deleted": 1}
+        await ws.send(msg("history.clear"))
+        assert (await recv_until(ws, "history.deleted"))["payload"]["deleted"] == 0
+
+
+async def test_history_without_transcripts_keeps_only_session_metadata(scripted):
+    sid = uuid.uuid4()
+    async with connect(url(scripted), additional_headers={TOKEN_HEADER: TOKEN}) as ws:
+        await recv_until(ws, "runtime.ready")
+        await ws.send(msg("session.start", sid, persist_history=True))
+        await ws.send(msg("audio.start", sid, source="remote"))
+        await stream_chunks(ws, sid, 4)
+        await ws.send(msg("session.stop", sid))
+        await recv_until(ws, "session.stopped")
+    sessions = await scripted.runtime.history.list_sessions()
+    assert [(s.id, s.utterance_count, s.summary) for s in sessions] == [(str(sid), 0, None)]
+
+
+async def test_conversation_clear_and_asr_preload(scripted):
+    sid = uuid.uuid4()
+    async with connect(url(scripted), additional_headers={TOKEN_HEADER: TOKEN}) as ws:
+        await recv_until(ws, "runtime.ready")
+        await ws.send(msg("session.start", sid))
+        # The remote recognizer is ready before any audio arrives.
+        ready = await recv_until(ws, "model.ready")
+        assert ready["payload"] == {"kind": "asr", "source": "remote"}
+        await ws.send(msg("conversation.clear", sid))
+        cleared = await recv_until(ws, "conversation.updated")
+        assert cleared["payload"] == {"kind": "cleared"}

@@ -14,5 +14,7 @@ started/paused independently (`audio.start`/`audio.stop`). Streams are never mix
 ## Consequences
 
 The user's own voice can leak into system audio when using speakers (echo), producing duplicate
-"remote" turns; headphones are recommended. A transcript-level dedup against recent local
-transcripts is a Phase 3 option.
+"remote" turns; headphones are recommended. Phase 3 added a transcript-level guard: a remote
+segment that overlaps in time with a recent local segment and is ≥ 80% similar (normalized text)
+is dropped as `echo`. This only works while the microphone is captured (Draft Mode) and only for
+same-language speech; it is a mitigation, not acoustic echo cancellation.

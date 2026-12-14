@@ -33,6 +33,9 @@ class ConversationTurn(BaseModel):
     text: str
     timestamp_ns: int
     language: str
+    end_timestamp_ns: int | None = None
+    # Incremented when later ASR segments are merged into this turn.
+    revision: int = 0
 
 
 class ConversationSuggestion(BaseModel):
