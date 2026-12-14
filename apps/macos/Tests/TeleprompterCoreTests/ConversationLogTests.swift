@@ -35,6 +35,20 @@ private func update(_ kind: String, id: String, text: String, revision: Int = 0,
         do { let ok = log.apply(Envelope(event: "transcript.final", payload: ["text": .string("x")])); #expect(!ok) }
     }
 
+    @Test func retainsBothSpeakersForTheEntireSession() {
+        var log = ConversationLog()
+        for i in 0..<120 {
+            log.apply(update("created", id: "\(i)", text: "Turn \(i)", speaker: i.isMultiple(of: 2) ? "remote" : "local"))
+        }
+        log.apply(update("updated", id: "119", text: "Last turn, revised", revision: 1, speaker: "local"))
+        #expect(log.turns.map(\.id) == (0..<120).map(String.init))
+        #expect(log.turns.prefix(2).map(\.speaker) == ["remote", "local"])
+        #expect(log.turns.last?.text == "Last turn, revised")
+
+        log.reset()
+        #expect(log.turns.isEmpty)
+    }
+
     @Test func boundedCapacity() {
         var log = ConversationLog(capacity: 3)
         for i in 0..<5 { log.apply(update("created", id: "\(i)", text: "t\(i)")) }

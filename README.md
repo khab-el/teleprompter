@@ -31,6 +31,11 @@ cd apps/macos && .build/debug/ipc-spike --seconds 60 --asr \
 scripts/build_app.sh && open dist/AITeleprompter.app
 ```
 
+The overlay's **CONVERSATION** section shows the full transcript. Scroll up to read earlier
+turns, including in Compact Mode. After **Start / Stop Session** stops listening, the transcript
+stays in the window until you start a new session, choose **Clear Conversation**, or quit the app.
+Viewing the transcript in the window does not require saving history to disk.
+
 Docs: [architecture](docs/architecture/overview.md) · [ADRs](docs/architecture/adr) ·
 [protocol](packages/contracts/protocol.md) · [development](docs/development.md) ·
 [permissions](docs/permissions.md) · [benchmarking](docs/benchmarking.md) ·

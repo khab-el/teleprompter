@@ -30,9 +30,10 @@
 - Pause (⌥P) immediately marks the source inactive; the runtime discards its audio.
 - Listening state is always visible in the overlay status line.
 - Session history is **off by default** (menu: "Save Session History", "Save Transcripts in History").
-  With history off, transcripts and the context summary live only in runtime memory and are
-  discarded when the session stops; no database file is created. "Delete All History…" removes
-  everything (rows deleted, WAL truncated, `VACUUM`, `secure_delete`).
+  With history off, no database file is created. The runtime discards the session context on stop;
+  the overlay keeps the finalized transcript in memory until a new session, **Clear Conversation**,
+  or app quit. "Delete All History…" removes saved history from disk (rows deleted, WAL truncated,
+  `VACUUM`, `secure_delete`).
 
 ## Screen sharing and the overlay
 

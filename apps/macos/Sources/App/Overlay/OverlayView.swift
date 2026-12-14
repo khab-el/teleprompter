@@ -15,19 +15,11 @@ struct OverlayView: View {
             if let banner = model.banner {
                 Text(banner).font(.caption).foregroundStyle(.orange).lineLimit(3)
             }
-            section("THEY SAID") {
-                if let partial = model.partialRemote {
-                    Text(partial).foregroundStyle(.secondary).italic()
-                }
-                ForEach(model.conversation.turns(for: "remote").suffix(compact ? 1 : 3)) { turn in
-                    Text("“\(turn.text)”")
-                }
+            section("CONVERSATION") {
+                transcript
             }
-            if model.state == .draftMode || !model.conversation.turns(for: "local").isEmpty {
-                section("DRAFT (RU)") {
-                    if let partial = model.partialLocal { Text(partial).foregroundStyle(.secondary).italic() }
-                    ForEach(model.conversation.turns(for: "local").suffix(2)) { Text($0.text) }
-                }
+            if model.state == .draftMode {
+                Text("DRAFT (RU)").font(.caption2.bold()).foregroundStyle(.secondary)
             }
             section("SUGGESTED RESPONSE") {
                 Text("Suggestions arrive in Phase 4.").foregroundStyle(.tertiary)
@@ -41,7 +33,38 @@ struct OverlayView: View {
         .opacity(model.opacity)
     }
 
-    private var compact: Bool { model.compact }
+    private var transcript: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 6) {
+                if model.conversation.turns.isEmpty && model.partialRemote == nil && model.partialLocal == nil {
+                    Text("No transcript yet.").foregroundStyle(.secondary)
+                }
+                ForEach(model.conversation.turns) { turn in
+                    transcriptLine(turn.text, speaker: turn.speaker)
+                }
+                if let partial = model.partialRemote {
+                    transcriptLine(partial, speaker: "remote").foregroundStyle(.secondary).italic()
+                }
+                if let partial = model.partialLocal {
+                    transcriptLine(partial, speaker: "local").foregroundStyle(.secondary).italic()
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .defaultScrollAnchor(.bottom)
+        .frame(minHeight: 40, maxHeight: model.compact ? 72 : .infinity)
+    }
+
+    private func transcriptLine(_ text: String, speaker: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Text(speaker == "local" ? "DRAFT (RU)" : "THEY SAID")
+                .font(.caption2.bold())
+                .foregroundStyle(.secondary)
+                .fixedSize()
+            Text(text)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
 
     private var statusColor: Color {
         switch model.state {

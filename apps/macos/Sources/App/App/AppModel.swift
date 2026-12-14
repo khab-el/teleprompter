@@ -25,6 +25,8 @@ final class AppModel: ObservableObject {
     private var remoteChunker: AudioChunker?
     private var localChunker: AudioChunker?
     private var sessionId: UUID?
+    // Unlike the capture session, the displayed session survives stop and its final ASR flush.
+    private var displayedSessionId: UUID?
 
     func send(_ event: AppEvent) {
         if machine.handle(event) {
@@ -77,9 +79,15 @@ final class AppModel: ObservableObject {
 
     private func handleRuntimeEvent(_ e: Envelope) {
         switch e.runtimeEvent {
-        case .sessionStarted: send(.sessionStarted)
-        case .sessionStopped: send(.sessionStopped)
+        case .sessionStarted:
+            guard let sessionId, e.sessionId == sessionId else { return }
+            send(.sessionStarted)
+        case .sessionStopped:
+            guard let displayedSessionId, e.sessionId == displayedSessionId else { return }
+            clearPartials()
+            send(.sessionStopped)
         case .transcriptPartial:
+            guard let sessionId, e.sessionId == sessionId else { return }
             let text = e.payload["text"]?.stringValue ?? ""
             if e.payload["source"]?.stringValue == "local" {
                 partialLocal = text
@@ -88,6 +96,7 @@ final class AppModel: ObservableObject {
                 send(.partialTranscript)
             }
         case .transcriptFinal:
+            guard let sessionId, e.sessionId == sessionId else { return }
             if e.payload["source"]?.stringValue == "local" {
                 partialLocal = nil
             } else {
@@ -95,7 +104,10 @@ final class AppModel: ObservableObject {
                 send(.finalTranscript)
             }
         case .conversationUpdated:
-            conversation.apply(e)
+            guard let displayedSessionId, e.sessionId == displayedSessionId else { return }
+            if conversation.apply(e), e.payload["kind"]?.stringValue == "cleared" {
+                clearPartials()
+            }
         case .historyDeleted:
             banner = "History deleted (\(e.payload["deleted"]?.doubleValue.map { Int($0) } ?? 0) sessions)"
         case .runtimeError:
@@ -117,7 +129,9 @@ final class AppModel: ObservableObject {
         send(.startRequested)
         let sid = UUID()
         sessionId = sid
+        displayedSessionId = sid
         conversation.reset()
+        clearPartials()
         supervisor.startSession(id: sid, persistHistory: persistHistory, persistTranscripts: persistHistory && persistTranscripts)
         let chunker = AudioChunker(source: .remote, sessionId: sid) { chunk in supervisor.sendAudio(chunk) }
         remoteChunker = chunker
@@ -142,8 +156,14 @@ final class AppModel: ObservableObject {
         localChunker = nil
         supervisor?.stopSession()
         sessionId = nil
+        clearPartials()
         captureStatus = "capture: off"
         send(.sessionStopped)
+    }
+
+    private func clearPartials() {
+        partialRemote = nil
+        partialLocal = nil
     }
 
     func togglePause() {
@@ -188,7 +208,12 @@ final class AppModel: ObservableObject {
     }
 
     func clearConversation() {
-        guard let sid = sessionId else { conversation.reset(); return }
+        guard let sid = sessionId else {
+            displayedSessionId = nil
+            conversation.reset()
+            clearPartials()
+            return
+        }
         supervisor?.send(.client(.conversationClear, sessionId: sid))
     }
 

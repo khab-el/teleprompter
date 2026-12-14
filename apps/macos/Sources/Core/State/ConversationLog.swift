@@ -12,9 +12,9 @@ public struct ConversationTurnSnapshot: Equatable, Sendable, Identifiable {
 /// `conversation.updated` events (turns are deduplicated and merged by the runtime).
 public struct ConversationLog: Sendable, Equatable {
     public private(set) var turns: [ConversationTurnSnapshot] = []
-    public let capacity: Int
+    public let capacity: Int?
 
-    public init(capacity: Int = 50) {
+    public init(capacity: Int? = nil) {
         self.capacity = capacity
     }
 
@@ -47,7 +47,7 @@ public struct ConversationLog: Sendable, Equatable {
             turns[index] = snapshot
         } else {
             turns.append(snapshot)
-            if turns.count > capacity { turns.removeFirst(turns.count - capacity) }
+            if let capacity, turns.count > capacity { turns.removeFirst(turns.count - capacity) }
         }
         return true
     }

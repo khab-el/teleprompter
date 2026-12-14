@@ -1128,7 +1128,9 @@ Persistence rules:
 - Use Keychain for secrets if any are introduced.
 - Never log raw audio or full conversation transcripts.
 
-If history is disabled, conversation data should remain in memory only and be discarded when the session ends.
+If history is disabled, conversation data stays in memory only. The runtime discards the session
+context when the session ends. The overlay keeps the finalized transcript visible until a new
+session starts, the conversation is cleared, or the app quits.
 
 ---
 
