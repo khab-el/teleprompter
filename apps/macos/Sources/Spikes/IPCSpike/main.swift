@@ -61,6 +61,11 @@ final class Stats: @unchecked Sendable {
     var conversationUpdates = 0
     var sessionStartNs: UInt64 = 0
     var asrReadyMs: Double?
+    var llmReadyMs: Double?
+    var suggestionsReady = 0
+    var suggestionsFailed: [String: Int] = [:]
+    /// From the end of the triggering utterance to suggestion.ready on the client.
+    var suggestionEndToEndMs: [Double] = []
     /// Finals produced by flush() after streaming stopped are not live latency samples.
     var streamingStopped = false
 }
@@ -150,8 +155,25 @@ supervisor.onEvent = { env in
         }
     case .modelReady:
         stats.lock.withLock {
-            if stats.asrReadyMs == nil { stats.asrReadyMs = Double(now - stats.sessionStartNs) / 1e6 }
+            let elapsed = Double(now - stats.sessionStartNs) / 1e6
+            if env.payload["kind"]?.stringValue == "llm" {
+                stats.llmReadyMs = stats.llmReadyMs ?? elapsed
+            } else if stats.asrReadyMs == nil {
+                stats.asrReadyMs = elapsed
+            }
         }
+    case .suggestionReady:
+        let latency = env.payload["end_to_end_latency_ms"]?.doubleValue
+        print("[suggestion] \(env.payload["intent"]?.stringValue ?? "?") e2e=\(latency.map { "\(Int($0)) ms" } ?? "?"): "
+              + (env.payload["primary_response"]?.stringValue ?? ""))
+        stats.lock.withLock {
+            stats.suggestionsReady += 1
+            if let latency { stats.suggestionEndToEndMs.append(latency) }
+        }
+    case .suggestionFailed:
+        let reason = env.payload["reason"]?.stringValue ?? "?"
+        print("[suggestion] none: \(reason)")
+        stats.lock.withLock { stats.suggestionsFailed[reason, default: 0] += 1 }
     case .runtimeError:
         let message = "\(env.error?.code ?? "?"): \(env.error?.message ?? "")"
         print("[error] \(message)")
@@ -169,7 +191,7 @@ do {
 }
 print("runtime started in \(Double(HostClock.nowNs() - startNs) / 1e6) ms")
 stats.lock.withLock { stats.sessionStartNs = HostClock.nowNs() }
-supervisor.startSession(id: sessionId)
+supervisor.startSession(.init(id: sessionId))
 supervisor.setSource(.remote, active: true)
 
 let chunker = AudioChunker(source: .remote, sessionId: sessionId, chunkDurationMs: options.chunkMs) { chunk in
@@ -276,6 +298,11 @@ let summary: [String: Any] = stats.lock.withLock {
         "conversation_updates": stats.conversationUpdates,
         "conversation_turns": stats.conversation.turns.count,
         "asr_ready_after_session_start_ms": stats.asrReadyMs ?? NSNull(),
+        "llm_ready_after_session_start_ms": stats.llmReadyMs ?? NSNull(),
+        "suggestions_ready": stats.suggestionsReady,
+        "suggestions_failed": stats.suggestionsFailed,
+        "suggestion_end_to_end_ms_p50": percentile(stats.suggestionEndToEndMs, 50),
+        "suggestion_end_to_end_ms_p95": percentile(stats.suggestionEndToEndMs, 95),
         "final_latency_ms_p50": percentile(stats.transcriptLatencyMs, 50),
         "final_latency_ms_p95": percentile(stats.transcriptLatencyMs, 95),
         "final_latency_ms_all": stats.transcriptLatencyMs.map { ($0 * 10).rounded() / 10 },

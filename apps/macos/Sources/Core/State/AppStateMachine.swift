@@ -34,6 +34,8 @@ public struct AppStateMachine: Sendable {
     public private(set) var lastError: String?
     /// State to return to when leaving DRAFT_MODE or PAUSED.
     private var resumeState: AppState = .idle
+    /// A suggestion is on screen: a generation that ends without a new one returns to it.
+    private var suggestionShown = false
 
     public init() {}
 
@@ -56,6 +58,7 @@ public struct AppStateMachine: Sendable {
         switch (event, state) {
         case (.startRequested, .idle), (.startRequested, .error):
             lastError = nil
+            suggestionShown = false
             return .initializing
         case (.sessionStarted, .initializing):
             return .listening
@@ -73,10 +76,12 @@ public struct AppStateMachine: Sendable {
         case (.suggestionGenerating, let s) where Self.sessionStates.contains(s):
             return .thinking
         case (.suggestionReady, .thinking):
+            suggestionShown = true
             return .suggestionReady
         case (.suggestionFailed, .thinking):
-            return .listening
-        case (.dismissSuggestion, .suggestionReady):
+            return suggestionShown ? .suggestionReady : .listening
+        case (.dismissSuggestion, .suggestionReady), (.dismissSuggestion, .thinking):
+            suggestionShown = false
             return .listening
         case (.pauseToggled, let s) where Self.sessionStates.contains(s):
             resumeState = .listening
@@ -96,6 +101,7 @@ public struct AppStateMachine: Sendable {
             return .error
         case (.sessionStopped, _):
             resumeState = .idle
+            suggestionShown = false
             return .idle
         default:
             return nil

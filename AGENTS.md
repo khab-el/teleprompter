@@ -8,7 +8,7 @@ Read [SPEC.md](SPEC.md) first. The current phase and its plan are in
 | Path | What |
 |---|---|
 | `apps/macos` | SwiftPM package: `TeleprompterCore` (contracts, host clock, audio capture, runtime client/supervisor, state machine), `AITeleprompter` app (NSPanel overlay, hotkeys, menu bar), spikes `sck-spike`, `mic-spike`, `ipc-spike` |
-| `services/ai-runtime` | Python 3.12 runtime (`src/ai_runtime`): WebSocket server, contracts, audio queues, VAD/ASR (sherpa-onnx), LLM (MLX-LM), conversation (`aggregator`, `context`, `pipeline`, models/prompts), `persistence` (SQLite history, off by default) |
+| `services/ai-runtime` | Python 3.12 runtime (`src/ai_runtime`): WebSocket server, contracts, audio queues, VAD/ASR (sherpa-onnx), LLM (MLX-LM), conversation (`aggregator`, `context`, `pipeline`, `suggestions`, models/prompts), `persistence` (SQLite history, off by default) |
 | `packages/contracts` | Protocol spec, event registry, shared fixtures used by **both** test suites |
 | `prompts/` | All LLM prompts. Never inline prompt text in code |
 | `benchmarks/` | ASR/LLM benchmark code and datasets; `reports/` holds measured results |
@@ -34,7 +34,7 @@ scripts/download_models.sh
 
 # Spikes / benchmarks
 apps/macos/.build/debug/ipc-spike --seconds 60          # run from inside the repo
-scripts/benchmark.sh asr|asr-soak|llm|ipc
+scripts/benchmark.sh asr|asr-soak|llm|suggestions|ipc
 ```
 
 ## Rules

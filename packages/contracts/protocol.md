@@ -48,11 +48,11 @@ and Swift test suites.
 | Event | Payload |
 |---|---|
 | `runtime.ping` | `{"client_timestamp_ns": int}` → answered with `runtime.health` echoing `ping_timestamp_ns` |
-| `session.start` | `{"persist_history": bool = false, "persist_transcripts": bool = false}`; `session_id` in the envelope (runtime generates one if absent). Transcripts are stored only if both are true |
+| `session.start` | `{"persist_history": bool = false, "persist_transcripts": bool = false, "user_name": str \| null (≤ 80)}`; `session_id` in the envelope (runtime generates one if absent). Transcripts are stored only if both are true. `user_name` lets suggestions keep questions addressed to the user by name ("Eldar, …?") while skipping ones addressed to others |
 | `audio.start` / `audio.stop` | `{"source": "local" \| "remote"}` — audio for inactive sources is counted and discarded |
 | `draft.submit` | `{"text": str (1–4000)}` |
-| `suggestion.regenerate` / `.dismiss` / `.select` | `{"suggestion_id": str \| null}` |
-| `settings.update` | subset of `asr_language`, `llm_model`, `llm_temperature`, `llm_max_tokens`, `persist_history`, `persist_transcripts`, `vad_min_silence_ms` (persistence flags apply to the active session immediately) |
+| `suggestion.regenerate` / `.dismiss` / `.select` | `{"suggestion_id": str \| null}` (currently ignored). `regenerate` asks for a suggestion for the latest remote turn, bypassing the "needs a reply?" gate; `dismiss` cancels a generation in progress; `select` is counted in metrics only |
+| `settings.update` | subset of `asr_language`, `llm_model`, `llm_temperature`, `llm_max_tokens`, `persist_history`, `persist_transcripts`, `vad_min_silence_ms`, `user_name` (`""` clears it). Persistence flags and `user_name` apply to the active session immediately |
 | `conversation.clear` | empty; clears the active session's turns and summary |
 | `history.list` | empty → `history.listed` |
 | `history.delete` | `{"session_id": uuid}` → `history.deleted` |
@@ -71,14 +71,17 @@ and Swift test suites.
 | `audio.status` | `active_sources`, `sources.{local,remote}.{received,processed,dropped,gaps,missing_chunks,out_of_order,queue_size}` |
 | `transcript.partial` / `.final` | `source`, `text`, `start_timestamp_ns`, `end_timestamp_ns`, `is_final`, `confidence`, `language`, `emitted_at_ns`; finals also carry `turn_id`. Finals dropped as duplicates/echo are **not** sent |
 | `conversation.updated` | `{"kind": "created" \| "updated", "turn": {id, speaker, text, timestamp_ns, end_timestamp_ns, language, revision}, "context": {turns, window_turns, window_tokens, has_summary}}` or `{"kind": "cleared"}`. `updated` means later segments were merged into the turn (`revision` increases); clients replace by `id` and ignore lower revisions |
+| `suggestion.generating` | `suggestion_id`, `trigger_turn_id`, `manual`, `partial`. Sent with `partial: null` when generation starts, then repeatedly with `partial: {intent, primary_response}` as the primary response streams in. A new `suggestion_id` supersedes the previous generation (the runtime cancelled it) |
+| `suggestion.ready` | `suggestion_id` and `id` (same value), `trigger_turn_id`, `manual`, `kind` (`"new"`, or `"updated"` when it replaces suggestion `replaces` for the same turn), `intent`, `about_user` (the answer depends on facts about the user), `unverified_personal` (`about_user` but the primary response uses no `[placeholders]`: the model guessed the user's facts; the UI must warn), `question`, `russian_explanation`, `primary_response`, `alternative_response`, `buy_time_phrase` (str \| null), `confidence`, `created_at_ns`, `generation_latency_ms`, `end_to_end_latency_ms` (from the end of the utterance; null if unknown). Always validated; raw model output is never sent |
+| `suggestion.failed` | `suggestion_id` (null if no generation started), `trigger_turn_id`, `manual`, `reason`: `not_needed` (the model decided no reply is needed), `no_utterance` (regenerate with nothing to answer), `timeout`, `invalid_output`, `llm_error`; `code`: matching error code or null. Not a `runtime.error`; cancelled generations send nothing |
 | `history.listed` | `{"sessions": [{id, started_at, ended_at, title, utterance_count}]}` |
 | `history.deleted` | `{"session_id": uuid \| null, "deleted": int}` |
-| `model.loading` / `model.ready` | `kind`, `source` |
+| `model.loading` / `model.ready` | `kind` (`"asr"` with `source`, or `"llm"`) |
 | `diagnostics.updated` | `metrics` (counters/gauges/histogram summaries; never content) |
 | `runtime.error` | `error` object; no stack traces |
 
-Events listed in the registry but not yet produced (`suggestion.*`, `draft.*`, `model.unloaded`)
-are reserved for Phases 4–6.
+Events listed in the registry but not yet produced (`draft.*`, `model.unloaded`) are reserved for
+later phases.
 
 ## Binary audio frames (client → runtime)
 

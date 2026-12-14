@@ -19,7 +19,8 @@
     "timestamp_ns": 2,
     "payload": {
       "persist_history": false,
-      "persist_transcripts": false
+      "persist_transcripts": false,
+      "user_name": "Eldar"
     }
   },
   {
@@ -86,5 +87,19 @@
     "protocol_version": 1,
     "event": "history.clear",
     "timestamp_ns": 11
+  },
+  {
+    "protocol_version": 1,
+    "event": "suggestion.regenerate",
+    "session_id": "6f1c2b7e-3d4a-4f5b-9c8d-0e1f2a3b4c5d",
+    "timestamp_ns": 20
+  },
+  {
+    "protocol_version": 1,
+    "event": "settings.update",
+    "timestamp_ns": 21,
+    "payload": {
+      "user_name": ""
+    }
   }
 ]

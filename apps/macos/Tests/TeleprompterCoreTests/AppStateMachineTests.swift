@@ -30,6 +30,21 @@ import Testing
         #expect(m.state == .suggestionReady)
     }
 
+    @Test func generationWithoutNewSuggestionKeepsTheVisibleOne() {
+        var m = listening()
+        m.handle(.suggestionGenerating)
+        do { let ok = m.handle(.suggestionFailed); #expect(ok && m.state == .listening) }
+        m.handle(.suggestionGenerating)
+        m.handle(.suggestionReady)
+        m.handle(.suggestionGenerating)
+        do { let ok = m.handle(.suggestionFailed); #expect(ok && m.state == .suggestionReady) }
+        m.handle(.suggestionGenerating)
+        do { let ok = m.handle(.dismissSuggestion); #expect(ok && m.state == .listening) }
+        m.handle(.suggestionGenerating)
+        m.handle(.suggestionFailed)
+        #expect(m.state == .listening)
+    }
+
     @Test func pauseAndResume() {
         var m = listening()
         m.handle(.partialTranscript)

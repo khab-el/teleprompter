@@ -43,6 +43,8 @@ class ConversationSuggestion(BaseModel):
 
     should_respond: bool
     intent: Intent
+    # The answer depends on facts about the user; responses must then use [placeholders].
+    about_user: bool = False
     question_summary: str = ""
     russian_explanation: str = ""
     primary_response: str = ""

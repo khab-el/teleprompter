@@ -7,6 +7,7 @@ from typing import Literal
 from ai_runtime.asr.sherpa import VadConfig, default_models_dir
 from ai_runtime.conversation.aggregator import AggregatorConfig
 from ai_runtime.conversation.context import ContextConfig
+from ai_runtime.conversation.suggestions import SuggestionConfig
 
 
 @dataclass(slots=True)
@@ -32,6 +33,8 @@ class RuntimeConfig:
     summarizer: Literal["llm", "truncate"] = "llm"
     llm_model: str | None = "Qwen3-4B-4bit"
     llm_timeout_s: float = 30.0
+    # Reply suggestions need the LLM; with llm_model=None they are disabled silently.
+    suggestions: SuggestionConfig = field(default_factory=SuggestionConfig)
     history_db: Path | None = None  # None -> default_history_path()
 
     def llm_model_path(self) -> Path | None:

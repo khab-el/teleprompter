@@ -23,7 +23,7 @@ public final class RuntimeSupervisor: @unchecked Sendable {
     private var client: RuntimeClient?
     private var wantsRunning = false
     private var restartAttempt = 0
-    private var activeSession: (id: UUID, persistHistory: Bool, persistTranscripts: Bool)?
+    private var activeSession: SessionOptions?
     private var activeSources: Set<AudioSource> = []
     public private(set) var restarts = 0
 
@@ -56,27 +56,48 @@ public final class RuntimeSupervisor: @unchecked Sendable {
 
     // MARK: Session bookkeeping (replayed after a restart)
 
-    public func startSession(id: UUID, persistHistory: Bool = false, persistTranscripts: Bool = false) {
-        lock.withLock { activeSession = (id, persistHistory, persistTranscripts) }
-        currentClient?.send(Self.sessionStart(id: id, persistHistory: persistHistory, persistTranscripts: persistTranscripts))
+    public struct SessionOptions: Equatable, Sendable {
+        public var id: UUID
+        public var persistHistory = false
+        public var persistTranscripts = false
+        /// Lets the runtime tell questions addressed to the user by name from ones for others.
+        public var userName: String?
+
+        public init(id: UUID, persistHistory: Bool = false, persistTranscripts: Bool = false, userName: String? = nil) {
+            self.id = id
+            self.persistHistory = persistHistory
+            self.persistTranscripts = persistTranscripts
+            self.userName = userName
+        }
+    }
+
+    public func startSession(_ options: SessionOptions) {
+        lock.withLock { activeSession = options }
+        currentClient?.send(Self.sessionStart(options))
     }
 
     /// Updates persistence for the active session and remembers it for session replay after a restart.
     public func setPersistence(history: Bool, transcripts: Bool) {
         lock.withLock {
-            if let s = activeSession { activeSession = (s.id, history, transcripts) }
+            activeSession?.persistHistory = history
+            activeSession?.persistTranscripts = transcripts
         }
         currentClient?.send(
             .client(.settingsUpdate, payload: ["persist_history": .bool(history), "persist_transcripts": .bool(transcripts)])
         )
     }
 
-    static func sessionStart(id: UUID, persistHistory: Bool, persistTranscripts: Bool) -> Envelope {
-        .client(
-            .sessionStart,
-            sessionId: id,
-            payload: ["persist_history": .bool(persistHistory), "persist_transcripts": .bool(persistTranscripts)]
-        )
+    public func setUserName(_ name: String?) {
+        lock.withLock { activeSession?.userName = name }
+        currentClient?.send(.client(.settingsUpdate, payload: ["user_name": .string(name ?? "")]))
+    }
+
+    static func sessionStart(_ options: SessionOptions) -> Envelope {
+        var payload: [String: JSONValue] = [
+            "persist_history": .bool(options.persistHistory), "persist_transcripts": .bool(options.persistTranscripts),
+        ]
+        if let name = options.userName, !name.isEmpty { payload["user_name"] = .string(name) }
+        return .client(.sessionStart, sessionId: options.id, payload: payload)
     }
 
     public func stopSession() {
@@ -134,9 +155,7 @@ public final class RuntimeSupervisor: @unchecked Sendable {
         }
         onState?(.connected(pid: process.pid, port: port))
         if let session {
-            client.send(
-                Self.sessionStart(id: session.id, persistHistory: session.persistHistory, persistTranscripts: session.persistTranscripts)
-            )
+            client.send(Self.sessionStart(session))
             for source in sources {
                 client.send(.client(.audioStart, sessionId: session.id, payload: ["source": .string(source.rawValue)]))
             }

@@ -19,4 +19,5 @@ Rules:
 - should_respond is false for INFORMATIONAL and UNCLEAR.
 - Statements between other participants, rhetorical questions and questions
   clearly addressed to someone else by name should get should_respond = false.
+  If USER NAME is given, a question addressed to that name is for the user.
 - When unsure whether a reply is expected, prefer should_respond = false.

@@ -115,6 +115,8 @@ class SessionStartPayload(BaseModel):
 
     persist_history: bool = False
     persist_transcripts: bool = False
+    # Lets suggestions tell questions addressed to the user by name from ones addressed to others.
+    user_name: str | None = Field(default=None, max_length=80)
 
 
 class AudioControlPayload(BaseModel):
@@ -151,6 +153,7 @@ class SettingsUpdatePayload(BaseModel):
     persist_history: bool | None = None
     persist_transcripts: bool | None = None
     vad_min_silence_ms: int | None = Field(default=None, ge=100, le=5000)
+    user_name: str | None = Field(default=None, max_length=80)
 
 
 class HistoryDeletePayload(BaseModel):

@@ -34,4 +34,4 @@ JSON files (no queries, harder deletion guarantees).
 
 ## Consequences
 
-No raw audio is ever stored. Suggestions will be stored by Phase 4 under the same flags.
+No raw audio is ever stored. Suggestions are stored under the same flags as transcripts (both must be on).

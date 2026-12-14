@@ -139,6 +139,41 @@ class HistoryStore:
 
         await self._run(op)
 
+    async def save_suggestion(self, session_id: str, suggestion: dict[str, Any]) -> None:
+        def op() -> None:
+            db = self._db()
+            with db:
+                db.execute(
+                    "INSERT OR REPLACE INTO suggestions(id, session_id, trigger_turn_id, intent, question, "
+                    "primary_response, alternative_response, russian_explanation, created_at_ns) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        suggestion["id"],
+                        session_id,
+                        suggestion.get("trigger_turn_id"),
+                        suggestion.get("intent"),
+                        suggestion.get("question"),
+                        suggestion.get("primary_response"),
+                        suggestion.get("alternative_response"),
+                        suggestion.get("russian_explanation"),
+                        suggestion["created_at_ns"],
+                    ),
+                )
+
+        await self._run(op)
+
+    async def suggestions(self, session_id: str) -> list[dict[str, Any]]:
+        def op() -> list[dict[str, Any]]:
+            cursor = self._db().execute(
+                "SELECT id, trigger_turn_id, intent, question, primary_response, alternative_response, "
+                "russian_explanation, created_at_ns FROM suggestions WHERE session_id = ? ORDER BY created_at_ns",
+                (session_id,),
+            )
+            columns = [c[0] for c in cursor.description]
+            return [dict(zip(columns, row, strict=True)) for row in cursor]
+
+        return await self._run(op)
+
     async def list_sessions(self) -> list[SessionRecord]:
         def op() -> list[SessionRecord]:
             rows = self._db().execute(

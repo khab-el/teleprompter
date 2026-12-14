@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs the Phase 0 benchmarks. Reports go to benchmarks/reports/.
-#   scripts/benchmark.sh asr|asr-soak|llm|ipc|all
+#   scripts/benchmark.sh asr|asr-soak|llm|suggestions|ipc|all
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 WHAT="${1:-all}"
@@ -17,6 +17,9 @@ asr_soak() {
 llm() {
   "${RUN[@]}" --extra llm python "$ROOT/benchmarks/llm/run_llm_benchmark.py"
 }
+suggestions() {
+  "${RUN[@]}" --extra llm python "$ROOT/benchmarks/llm/run_suggestion_pipeline.py"
+}
 ipc() {
   (cd "$ROOT/apps/macos" && make build >/dev/null)
   local bin="$ROOT/apps/macos/.build/debug/ipc-spike"
@@ -30,7 +33,8 @@ case "$WHAT" in
   asr) asr ;;
   asr-soak) asr_soak ;;
   llm) llm ;;
+  suggestions) suggestions ;;
   ipc) ipc ;;
   all) asr; asr_soak; llm; ipc ;;
-  *) echo "usage: $0 asr|asr-soak|llm|ipc|all" >&2; exit 2 ;;
+  *) echo "usage: $0 asr|asr-soak|llm|suggestions|ipc|all" >&2; exit 2 ;;
 esac

@@ -86,5 +86,71 @@
         }
       ]
     }
+  },
+  {
+    "protocol_version": 1,
+    "event": "suggestion.generating",
+    "session_id": "6f1c2b7e-3d4a-4f5b-9c8d-0e1f2a3b4c5d",
+    "timestamp_ns": 16,
+    "payload": {
+      "suggestion_id": "s1",
+      "trigger_turn_id": "t1",
+      "manual": false,
+      "partial": null
+    }
+  },
+  {
+    "protocol_version": 1,
+    "event": "suggestion.generating",
+    "session_id": "6f1c2b7e-3d4a-4f5b-9c8d-0e1f2a3b4c5d",
+    "timestamp_ns": 17,
+    "payload": {
+      "suggestion_id": "s1",
+      "trigger_turn_id": "t1",
+      "manual": false,
+      "partial": {
+        "intent": "DIRECT_QUESTION",
+        "primary_response": "Yes, I've used"
+      }
+    }
+  },
+  {
+    "protocol_version": 1,
+    "event": "suggestion.ready",
+    "session_id": "6f1c2b7e-3d4a-4f5b-9c8d-0e1f2a3b4c5d",
+    "timestamp_ns": 18,
+    "payload": {
+      "suggestion_id": "s1",
+      "trigger_turn_id": "t1",
+      "manual": false,
+      "id": "s1",
+      "kind": "new",
+      "replaces": null,
+      "intent": "DIRECT_QUESTION",
+      "about_user": true,
+      "unverified_personal": false,
+      "question": "Have you worked with Kafka?",
+      "russian_explanation": "Спрашивают, работали ли вы с Kafka.",
+      "primary_response": "[Yes/No], I've used Kafka for [use case].",
+      "alternative_response": "I have, mostly for [what].",
+      "buy_time_phrase": "Good question.",
+      "confidence": 0.8,
+      "created_at_ns": 18,
+      "generation_latency_ms": 2400,
+      "end_to_end_latency_ms": 3300
+    }
+  },
+  {
+    "protocol_version": 1,
+    "event": "suggestion.failed",
+    "session_id": "6f1c2b7e-3d4a-4f5b-9c8d-0e1f2a3b4c5d",
+    "timestamp_ns": 19,
+    "payload": {
+      "suggestion_id": "s2",
+      "trigger_turn_id": "t2",
+      "manual": true,
+      "reason": "not_needed",
+      "code": null
+    }
   }
 ]

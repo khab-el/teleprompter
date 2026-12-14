@@ -94,3 +94,13 @@ lifeline), connects, starts a session and streams audio in real time (20 ms prod
 
 Manual, because they require macOS privacy permissions and real playback/devices. See
 [permissions.md](permissions.md) and the checklist in [phase-0-plan.md](phase-0-plan.md).
+
+### Suggestion pipeline (`run_suggestion_pipeline.py`, `scripts/benchmark.sh suggestions`)
+
+Runs the runtime's real `SuggestionEngine` (gate → LLM → early stop → streaming → validation) on the
+same eval cases, with the same warm-up as the runtime (the suggestion prompt is prefilled). Measures
+what the user sees, from the moment the final turn reaches the engine: how many turns reach the LLM,
+precision/recall of shown suggestions, time to the first streamed words and to the full suggestion,
+and for personal questions whether the answer uses `[placeholders]`, is flagged as guessed
+(`unverified_personal`) or states guessed facts without a warning. End-to-end latency including ASR
+comes from `ipc-spike --asr` (`suggestion_end_to_end_ms_*`).

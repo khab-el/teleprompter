@@ -37,16 +37,24 @@ def suggestion_messages(
     recent_turns: list[ConversationTurn],
     latest: ConversationTurn,
     summary: str | None = None,
+    *,
+    user_name: str | None = None,
+    manual: bool = False,
 ) -> list[dict]:
-    system = "\n\n".join(
-        [load_prompt("conversation_system"), load_prompt("intent_detection"), load_prompt("response_generation")]
-    )
+    prompts = ["conversation_system", "intent_detection", "response_generation"]
+    if manual:
+        prompts.append("manual_request")
+    system = "\n\n".join(load_prompt(name) for name in prompts)
     parts = []
+    if user_name:
+        parts.append(f"USER NAME: {user_name}")
     if summary:
         parts.append(f"EARLIER CONVERSATION SUMMARY:\n{summary}")
-    history = [t for t in recent_turns if t.id != latest.id]
-    if history:
-        parts.append(f"RECENT TRANSCRIPT:\n{format_transcript(history)}")
+    # Only what was said before the utterance being answered; later turns would confuse "LATEST".
+    ids = [t.id for t in recent_turns]
+    before = recent_turns[: ids.index(latest.id)] if latest.id in ids else recent_turns
+    if before:
+        parts.append(f"RECENT TRANSCRIPT:\n{format_transcript(before)}")
     parts.append(f"LATEST REMOTE UTTERANCE:\n{latest.text}")
     parts.append("Return the JSON object now.")
     return [{"role": "system", "content": system}, {"role": "user", "content": "\n\n".join(parts)}]

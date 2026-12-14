@@ -74,6 +74,17 @@ class ConversationPipeline:
         if self.context.pending_summary_turns >= self.context.config.summarize_after_turns:
             self._summary_task = asyncio.create_task(self.context.maybe_summarize(), name="context-summary")
 
+    def cancel_summary(self) -> None:
+        """Suggestions take priority over background summaries; the summary is retried on a later turn."""
+        if self._summary_task is not None and not self._summary_task.done():
+            self._summary_task.cancel()
+            self.metrics.inc("context_summaries_preempted_total")
+
+    async def save_suggestion(self, suggestion: dict) -> None:
+        # Suggestions quote the transcript, so they follow the transcript setting.
+        if self.persist_history and self.persist_transcripts and self.store is not None:
+            await self.store.save_suggestion(self.session_id, suggestion)
+
     def clear(self) -> None:
         if self._summary_task is not None:
             self._summary_task.cancel()

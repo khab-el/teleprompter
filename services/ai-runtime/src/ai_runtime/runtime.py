@@ -35,7 +35,10 @@ from ai_runtime.contracts.events import (
 )
 from ai_runtime.conversation.aggregator import TranscriptAggregator
 from ai_runtime.conversation.context import ConversationContext, LLMSummarizer, Summarizer, TruncatingSummarizer
+from ai_runtime.conversation.models import ConversationTurn
 from ai_runtime.conversation.pipeline import ConversationPipeline
+from ai_runtime.conversation.prompts import suggestion_messages
+from ai_runtime.conversation.suggestions import SuggestionEngine
 from ai_runtime.diagnostics.metrics import Metrics
 from ai_runtime.llm.base import LLMProvider
 from ai_runtime.persistence.store import HistoryStore
@@ -74,6 +77,7 @@ class Session:
         self.stats = {s: SourceStats() for s in SOURCES}
         self.recognizers: dict[Source, asyncio.Task[SpeechRecognizer | None]] = {}
         self.tasks: list[asyncio.Task[None]] = []
+        self.suggestions: SuggestionEngine | None = None
 
 
 class Runtime:
@@ -91,7 +95,9 @@ class Runtime:
         # The store opens its database lazily, on first use.
         self.history = history_store or HistoryStore(self.config.history_db)
         self._llm = llm_provider
-        self.settings = {"persist_history": False, "persist_transcripts": False}
+        self._llm_warm = llm_provider is not None
+        self._llm_preload: asyncio.Task[None] | None = None
+        self.settings: dict[str, Any] = {"persist_history": False, "persist_transcripts": False, "user_name": None}
         self._emit: Emit | None = None
         self.session: Session | None = None
         self._started_ns = time.monotonic_ns()
@@ -163,7 +169,10 @@ class Runtime:
         elif event is ClientEvent.SESSION_START:
             assert isinstance(message.payload, SessionStartPayload)
             await self.start_session(
-                message.envelope.session_id, message.payload.persist_history, message.payload.persist_transcripts
+                message.envelope.session_id,
+                message.payload.persist_history,
+                message.payload.persist_transcripts,
+                user_name=message.payload.user_name,
             )
         elif event is ClientEvent.SESSION_STOP:
             await self.stop_session()
@@ -171,6 +180,12 @@ class Runtime:
             await self._audio_control(event, message.payload.source)  # type: ignore[attr-defined]
         elif event is ClientEvent.CONVERSATION_CLEAR:
             await self.clear_conversation()
+        elif event in (
+            ClientEvent.SUGGESTION_REGENERATE,
+            ClientEvent.SUGGESTION_DISMISS,
+            ClientEvent.SUGGESTION_SELECT,
+        ):
+            await self._suggestion_command(event)
         elif event is ClientEvent.SETTINGS_UPDATE:
             assert isinstance(message.payload, SettingsUpdatePayload)
             await self.update_settings(message.payload)
@@ -212,12 +227,18 @@ class Runtime:
     # ---- sessions -------------------------------------------------------------
 
     async def start_session(
-        self, session_id: UUID | None, persist_history: bool = False, persist_transcripts: bool = False
+        self,
+        session_id: UUID | None,
+        persist_history: bool = False,
+        persist_transcripts: bool = False,
+        user_name: str | None = None,
     ) -> None:
         if self.session is not None:
             await self.stop_session()
         sid = session_id or uuid.uuid4()
-        self.settings.update(persist_history=persist_history, persist_transcripts=persist_transcripts)
+        self.settings.update(
+            persist_history=persist_history, persist_transcripts=persist_transcripts, user_name=user_name
+        )
         pipeline = ConversationPipeline(
             str(sid),
             TranscriptAggregator(self.config.aggregator),
@@ -235,6 +256,7 @@ class Runtime:
             await pipeline.set_persistence(False, False)
         session = Session(sid, self.config, self.metrics, pipeline)
         self.session = session
+        session.suggestions = await self._make_suggestion_engine(session)
         for source in SOURCES:
             session.tasks.append(asyncio.create_task(self._process_source(session, source), name=f"asr-{source}"))
         await self.send(
@@ -246,6 +268,78 @@ class Runtime:
         for source in self.config.preload_sources:
             if source in SOURCES:
                 self._recognizer_task(session, source)  # type: ignore[arg-type]
+        if session.suggestions is not None and not self._llm_warm and self._llm_preload is None:
+            self._llm_preload = asyncio.create_task(self._preload_llm(session.suggestions.llm), name="llm-preload")
+
+    async def _make_suggestion_engine(self, session: Session) -> SuggestionEngine | None:
+        llm = self._llm_provider()
+        if llm is None:
+            if self.config.llm_model is not None:
+                await self.send_error(
+                    ErrorCode.LLM_MODEL_NOT_FOUND,
+                    "Language model not found (run scripts/download_models.sh llm); reply suggestions are off",
+                )
+            return None
+
+        async def emit(event: RuntimeEvent, payload: dict[str, Any]) -> None:
+            await self.send(event, session_id=session.id, payload=payload)
+
+        return SuggestionEngine(
+            llm,
+            session.pipeline.context,
+            emit,
+            self.metrics,
+            self.config.suggestions,
+            user_name=self.settings["user_name"],
+            before_generate=session.pipeline.cancel_summary,
+            on_ready=session.pipeline.save_suggestion,
+        )
+
+    async def _preload_llm(self, llm: LLMProvider) -> None:
+        """Loads the LLM and prefills the suggestion prompt so the first suggestion is not delayed."""
+        try:
+            await self.send(RuntimeEvent.MODEL_LOADING, payload={"kind": "llm"})
+            load = getattr(llm, "load", None)
+            if load is not None:
+                await load()
+            # Prefilling the real system prompt puts it in the prefix cache (~3 s saved on M1 Pro).
+            probe = ConversationTurn(id="warmup", speaker="remote", text="Hello?", timestamp_ns=0, language="en")
+            await llm.generate(suggestion_messages([], probe), temperature=0.0, max_tokens=1)
+            self._llm_warm = True
+            await self.send(RuntimeEvent.MODEL_READY, payload={"kind": "llm"})
+        except Exception:  # noqa: BLE001
+            log.exception("LLM preload failed")
+            await self.send_error(ErrorCode.LLM_FAILURE, "Language model failed to load; reply suggestions are off")
+        finally:
+            self._llm_preload = None
+
+    async def _suggestion_command(self, event: ClientEvent) -> None:
+        session = self.session
+        if session is None:
+            await self.send_error(ErrorCode.NO_ACTIVE_SESSION, f"{event.value} requires an active session")
+            return
+        engine = session.suggestions
+        if engine is None:
+            await self.send_error(ErrorCode.LLM_MODEL_NOT_FOUND, "Reply suggestions are unavailable")
+            return
+        if event is ClientEvent.SUGGESTION_REGENERATE:
+            if not engine.regenerate():
+                await self.send(
+                    RuntimeEvent.SUGGESTION_FAILED,
+                    session_id=session.id,
+                    payload={
+                        "suggestion_id": None,
+                        "trigger_turn_id": None,
+                        "manual": True,
+                        "reason": "no_utterance",
+                        "code": None,
+                    },
+                )
+        elif event is ClientEvent.SUGGESTION_DISMISS:
+            engine.cancel()
+            self.metrics.inc("suggestions_dismissed_total")
+        else:
+            self.metrics.inc("suggestions_selected_total")
 
     def _make_summarizer(self) -> Summarizer:
         if self.config.summarizer == "llm":
@@ -269,6 +363,8 @@ class Runtime:
         if session is None:
             await self.send_error(ErrorCode.NO_ACTIVE_SESSION, "conversation.clear requires an active session")
             return
+        if session.suggestions is not None:
+            session.suggestions.reset()
         session.pipeline.clear()
         await self.send(RuntimeEvent.CONVERSATION_UPDATED, session_id=session.id, payload={"kind": "cleared"})
 
@@ -277,6 +373,10 @@ class Runtime:
             self.settings["persist_history"] = payload.persist_history
         if payload.persist_transcripts is not None:
             self.settings["persist_transcripts"] = payload.persist_transcripts
+        if payload.user_name is not None:
+            self.settings["user_name"] = payload.user_name or None
+            if self.session is not None and self.session.suggestions is not None:
+                self.session.suggestions.user_name = self.settings["user_name"]
         if self.session is not None:
             try:
                 await self.session.pipeline.set_persistence(payload.persist_history, payload.persist_transcripts)
@@ -337,6 +437,8 @@ class Runtime:
                 log.exception("recognizer shutdown failed", extra={"fields": {"source": source}})
         for source in SOURCES:
             session.queues[source].clear()
+        if session.suggestions is not None:
+            await session.suggestions.close()
         await session.pipeline.stop()
         await self.send(
             RuntimeEvent.SESSION_STOPPED,
@@ -448,6 +550,9 @@ class Runtime:
                     },
                 },
             )
+            # Only while the session is live; turns flushed during stop get no new suggestion.
+            if session.suggestions is not None and self.session is session:
+                session.suggestions.on_turn(result.turn)
 
     # ---- periodic status ------------------------------------------------------
 
@@ -494,6 +599,9 @@ class Runtime:
 
     async def close(self) -> None:
         await self.stop_session()
+        if self._llm_preload is not None:
+            self._llm_preload.cancel()
+            await asyncio.gather(self._llm_preload, return_exceptions=True)
         if self.history.exists():
             await self.history.close()
         close_llm = getattr(self._llm, "close", None)

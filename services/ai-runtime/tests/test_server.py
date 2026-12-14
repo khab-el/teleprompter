@@ -3,6 +3,7 @@ import json
 import uuid
 
 import pytest
+from test_suggestions import RESPONSE
 from websockets.asyncio.client import connect
 from websockets.exceptions import InvalidStatus
 
@@ -10,6 +11,7 @@ from ai_runtime.api.server import TOKEN_HEADER, RuntimeServer
 from ai_runtime.asr.base import TranscriptEvent
 from ai_runtime.config import RuntimeConfig
 from ai_runtime.contracts.audio_frame import encode_audio_frame
+from ai_runtime.llm.base import FakeLLMProvider
 from ai_runtime.persistence.store import HistoryStore
 from ai_runtime.runtime import Runtime
 
@@ -66,7 +68,8 @@ class ScriptedRecognizer:
 
 
 def make_config() -> RuntimeConfig:
-    return RuntimeConfig(audio_status_interval_s=0.05, health_interval_s=60, summarizer="truncate")
+    # llm_model=None: tests never load the real MLX model; suggestion tests inject FakeLLMProvider.
+    return RuntimeConfig(audio_status_interval_s=0.05, health_interval_s=60, summarizer="truncate", llm_model=None)
 
 
 @pytest.fixture
@@ -327,3 +330,46 @@ async def test_conversation_clear_and_asr_preload(scripted):
         await ws.send(msg("conversation.clear", sid))
         cleared = await recv_until(ws, "conversation.updated")
         assert cleared["payload"] == {"kind": "cleared"}
+
+
+async def test_question_produces_suggestion_regeneration_and_history(tmp_path):
+    script = [
+        ("Could you tell me more about", 0, 1500),
+        ("your experience with Kafka?", 1800, 3000),
+        ("Sure.", 5000, 5500),
+    ]
+    llm = FakeLLMProvider(RESPONSE)
+    runtime = Runtime(
+        make_config(),
+        recognizer_factory=lambda sid, src: ScriptedRecognizer(sid, src, script),
+        history_store=HistoryStore(tmp_path / "history.sqlite"),
+        llm_provider=llm,
+    )
+    srv = RuntimeServer(runtime, TOKEN)
+    await srv.start()
+    sid = uuid.uuid4()
+    try:
+        async with connect(url(srv), additional_headers={TOKEN_HEADER: TOKEN}) as ws:
+            await recv_until(ws, "runtime.ready")
+            await ws.send(msg("session.start", sid, persist_history=True, persist_transcripts=True, user_name="Eldar"))
+            await ws.send(msg("audio.start", sid, source="remote"))
+            await stream_chunks(ws, sid, 3)
+            ready = (await recv_until(ws, "suggestion.ready", 3.0))["payload"]
+            assert ready["kind"] == "new" and not ready["manual"]
+            question_turn = ready["trigger_turn_id"]
+
+            await ws.send(msg("suggestion.regenerate", sid))
+            again = (await recv_until(ws, "suggestion.ready"))["payload"]
+            # "Sure." is the latest remote turn now; a manual request answers it even though it is short.
+            assert again["manual"] and again["trigger_turn_id"] != question_turn
+            await ws.send(msg("suggestion.dismiss", sid))
+            await ws.send(msg("session.stop", sid))
+            events = await collect(ws, "session.stopped")
+            assert not [e for e in events if e["event"] == "runtime.error"]
+    finally:
+        await srv.close()
+
+    assert len(llm.calls) == 2  # "Sure." alone never triggers an automatic suggestion
+    assert "USER NAME: Eldar" in llm.calls[0][1]["content"]
+    saved = await HistoryStore(tmp_path / "history.sqlite").suggestions(str(sid))
+    assert [s["trigger_turn_id"] for s in saved] == [question_turn, again["trigger_turn_id"]]

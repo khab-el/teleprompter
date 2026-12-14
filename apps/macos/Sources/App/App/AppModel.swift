@@ -13,6 +13,10 @@ final class AppModel: ObservableObject {
     @Published var partialRemote: String?
     @Published var partialLocal: String?
     @Published private(set) var conversation = ConversationLog()
+    @Published private(set) var suggestions = SuggestionDeck()
+    /// Refreshed by `clock` so time-based overlay content (held suggestions) updates.
+    @Published private(set) var now = Date().timeIntervalSinceReferenceDate
+    @Published var userName = UserDefaults.standard.string(forKey: "userName") ?? ""
     @Published var persistHistory = UserDefaults.standard.bool(forKey: "persistHistory")
     @Published var persistTranscripts = UserDefaults.standard.bool(forKey: "persistTranscripts")
     @Published var opacity: Double = UserDefaults.standard.object(forKey: "overlayOpacity") as? Double ?? 1.0
@@ -25,6 +29,7 @@ final class AppModel: ObservableObject {
     private var remoteChunker: AudioChunker?
     private var localChunker: AudioChunker?
     private var sessionId: UUID?
+    private var clock: Timer?
     // Unlike the capture session, the displayed session survives stop and its final ASR flush.
     private var displayedSessionId: UUID?
 
@@ -107,15 +112,50 @@ final class AppModel: ObservableObject {
             guard let displayedSessionId, e.sessionId == displayedSessionId else { return }
             if conversation.apply(e), e.payload["kind"]?.stringValue == "cleared" {
                 clearPartials()
+                suggestions.reset()
             }
+        case .suggestionGenerating:
+            guard let sessionId, e.sessionId == sessionId, suggestions.apply(e, now: tick()) else { return }
+            if e.payload["partial"]?["primary_response"] == nil { send(.suggestionGenerating) }
+        case .suggestionReady:
+            guard let sessionId, e.sessionId == sessionId, suggestions.apply(e, now: tick()) else { return }
+            send(.suggestionReady)
+        case .suggestionFailed:
+            guard let sessionId, e.sessionId == sessionId, suggestions.apply(e, now: tick()) else { return }
+            send(.suggestionFailed)
         case .historyDeleted:
             banner = "History deleted (\(e.payload["deleted"]?.doubleValue.map { Int($0) } ?? 0) sessions)"
         case .runtimeError:
             banner = e.error.map { "\($0.code): \($0.message)" }
-        case .modelLoading: runtimeStatus = "loading ASR…"
-        case .modelReady: runtimeStatus = "ASR ready"
+        case .modelLoading: runtimeStatus = "loading \(modelKind(e))…"
+        case .modelReady: runtimeStatus = "\(modelKind(e)) ready"
         default: break
         }
+    }
+
+    private func modelKind(_ e: Envelope) -> String {
+        e.payload["kind"]?.stringValue == "llm" ? "LLM" : "ASR"
+    }
+
+    private func tick() -> TimeInterval {
+        now = Date().timeIntervalSinceReferenceDate
+        return now
+    }
+
+    // MARK: Suggestions
+
+    func regenerate() {
+        guard let supervisor, let sid = sessionId else { return }
+        supervisor.send(.client(.suggestionRegenerate, sessionId: sid))
+    }
+
+    func showPreviousSuggestion() { suggestions.showPrevious(now: tick()) }
+    func showNextSuggestion() { suggestions.showNext(now: tick()) }
+
+    func setUserName(_ name: String) {
+        userName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        UserDefaults.standard.set(userName, forKey: "userName")
+        if sessionId != nil { supervisor?.setUserName(userName.isEmpty ? nil : userName) }
     }
 
     // MARK: Session & capture
@@ -131,8 +171,21 @@ final class AppModel: ObservableObject {
         sessionId = sid
         displayedSessionId = sid
         conversation.reset()
+        suggestions.reset()
         clearPartials()
-        supervisor.startSession(id: sid, persistHistory: persistHistory, persistTranscripts: persistHistory && persistTranscripts)
+        supervisor.startSession(.init(
+            id: sid,
+            persistHistory: persistHistory,
+            persistTranscripts: persistHistory && persistTranscripts,
+            userName: userName.isEmpty ? nil : userName
+        ))
+        clock?.invalidate()
+        clock = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                guard let self else { return }
+                self.suggestions.promoteIfDue(now: self.tick())
+            }
+        }
         let chunker = AudioChunker(source: .remote, sessionId: sid) { chunk in supervisor.sendAudio(chunk) }
         remoteChunker = chunker
         let capture = SystemAudioCapture { buffer, ts in chunker.append(buffer, timestampNs: ts) }
@@ -156,6 +209,9 @@ final class AppModel: ObservableObject {
         localChunker = nil
         supervisor?.stopSession()
         sessionId = nil
+        clock?.invalidate()
+        clock = nil
+        suggestions.stopGenerating()
         clearPartials()
         captureStatus = "capture: off"
         send(.sessionStopped)
@@ -211,6 +267,7 @@ final class AppModel: ObservableObject {
         guard let sid = sessionId else {
             displayedSessionId = nil
             conversation.reset()
+            suggestions.reset()
             clearPartials()
             return
         }
@@ -224,6 +281,8 @@ final class AppModel: ObservableObject {
     func dismiss() {
         send(.dismissSuggestion)
         banner = nil
+        suggestions.dismiss()
+        if let sid = sessionId { supervisor?.send(.client(.suggestionDismiss, sessionId: sid)) }
     }
 
     func setOpacity(_ value: Double) {
