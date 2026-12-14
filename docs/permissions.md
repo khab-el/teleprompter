@@ -18,6 +18,11 @@
   (`scripts/build_app.sh`) to test the real flow. Spikes launched from a terminal inherit the
   terminal's (or VS Code's) permission — grant it to that app for spike runs, and revoke afterwards.
 - After granting Screen & System Audio Recording, macOS usually requires restarting the app.
+- Grants are tied to the code signature. `scripts/build_app.sh` signs with an "Apple Development"
+  certificate when one is in the keychain (or `TELEPROMPTER_SIGN_IDENTITY`), so grants survive
+  rebuilds. An ad-hoc signature is a hash of one build: after every rebuild macOS asks again even
+  though the old toggle still looks enabled. Fix a stale entry with
+  `tccutil reset ScreenCapture dev.local.aiteleprompter`, relaunch and allow again.
 - On recent macOS versions the system periodically asks the user to re-confirm screen/audio
   recording access for apps; the app must handle `permissionDenied` at any time.
 
