@@ -1,0 +1,44 @@
+{
+  "description": "Phase 0 ASR benchmark set. Audio is synthesized locally with macOS `say` (no external services, no licensing issues). Synthetic TTS is cleaner than real calls; results are an upper bound and must be re-validated on real recordings.",
+  "english": [
+    {"id": "gen-01", "category": "general", "text": "Thanks for joining the call today, I hope everyone can hear me well."},
+    {"id": "gen-02", "category": "general", "text": "Let's start with a quick update from each team and then move on to the main topic."},
+    {"id": "gen-03", "category": "general", "text": "I think we should postpone the release until next week to be on the safe side."},
+    {"id": "gen-04", "category": "general", "text": "Could you share your screen so we can all look at the same document?"},
+    {"id": "tech-01", "category": "technical", "text": "We deploy our services to Kubernetes and use Helm charts for configuration."},
+    {"id": "tech-02", "category": "technical", "text": "The inference latency went up after we switched to a larger batch size on the GPU nodes."},
+    {"id": "tech-03", "category": "technical", "text": "Our data pipeline reads events from Kafka, transforms them with Spark and writes them to BigQuery."},
+    {"id": "tech-04", "category": "technical", "text": "How do you handle schema migrations when several microservices share the same Postgres database?"},
+    {"id": "tech-05", "category": "technical", "text": "We added Prometheus metrics and Grafana dashboards to monitor the model serving cluster."},
+    {"id": "tech-06", "category": "technical", "text": "The feature store keeps online and offline features consistent for training and serving."},
+    {"id": "int-01", "category": "interview", "text": "Could you tell me more about your experience with machine learning infrastructure?"},
+    {"id": "int-02", "category": "interview", "text": "What was your role in that project, and what were you personally responsible for?"},
+    {"id": "int-03", "category": "interview", "text": "Can you give me an example of a difficult technical decision you had to make?"},
+    {"id": "int-04", "category": "interview", "text": "Why are you interested in this position, and what do you expect from your next team?"},
+    {"id": "int-05", "category": "interview", "text": "Have you ever worked with distributed training on multiple machines?"},
+    {"id": "small-01", "category": "small_talk", "text": "How was your weekend? Did you do anything fun?"},
+    {"id": "small-02", "category": "small_talk", "text": "The weather has been really nice lately, hasn't it?"},
+    {"id": "small-03", "category": "small_talk", "text": "Where are you based at the moment, and what time is it there?"}
+  ],
+  "russian": [
+    {"id": "ru-01", "category": "draft", "text": "Я занимался разработкой платформы, которая позволяет командам самостоятельно деплоить модели."},
+    {"id": "ru-02", "category": "draft", "text": "Мне кажется, нам стоит сначала обсудить требования, а потом выбирать технологию."},
+    {"id": "ru-03", "category": "draft", "text": "Я не совсем понял вопрос, можете, пожалуйста, переформулировать?"},
+    {"id": "ru-04", "category": "draft", "text": "В прошлом году я руководил небольшой командой из пяти инженеров."},
+    {"id": "ru-05", "category": "draft", "text": "Мы сократили время ответа сервиса почти в два раза за счет кэширования."},
+    {"id": "ru-06", "category": "draft", "text": "Хочу добавить, что у нас уже есть мониторинг и алерты для этого сервиса."}
+  ],
+  "voices": {
+    "english": [
+      {"voice": "Samantha", "accent": "en-US", "rates": [160, 200, 240]},
+      {"voice": "Daniel", "accent": "en-GB", "rates": [200]},
+      {"voice": "Karen", "accent": "en-AU", "rates": [200]},
+      {"voice": "Moira", "accent": "en-IE", "rates": [200]},
+      {"voice": "Rishi", "accent": "en-IN", "rates": [200]},
+      {"voice": "Milena", "accent": "ru-accented-en", "rates": [170]}
+    ],
+    "russian": [
+      {"voice": "Milena", "accent": "ru-RU", "rates": [170, 220]}
+    ]
+  }
+}

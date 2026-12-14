@@ -1,0 +1,37 @@
+AI Teleprompter — Apple Silicon beta
+
+REQUIREMENTS
+- Mac with Apple silicon (M1 or newer), macOS 14 (Sonoma) or newer.
+- Internet for first-time setup. The first launch installs a private Python runtime and
+  downloads the local English speech recognizer, Russian microphone recognizer, and language
+  model. Allow several GB of free disk space. Audio and conversation processing stay on this Mac.
+- Do not move or run the standalone Contents/MacOS/AITeleprompter binary. Open the complete
+  AITeleprompter.app bundle.
+
+INSTALL AND FIRST LAUNCH
+1. Unzip AITeleprompter-beta-apple-silicon.zip in Finder.
+2. Move AITeleprompter.app to Applications, or leave it in the extracted folder.
+3. This beta is not signed with an Apple Developer ID or notarized. On the first launch,
+   Control-click (right-click) AITeleprompter.app, choose Open, then choose Open again in the
+   macOS warning. Do not remove quarantine attributes with Terminal commands.
+4. Wait for the first-run setup to finish. It installs its own managed Python 3.12 environment,
+   needs internet and can take several minutes.
+   The floating window shows progress. If setup fails, leave the app in place, reconnect to the
+   internet, quit with TP > Quit, and open it again; downloads can resume.
+5. Grant Screen & System Audio Recording when macOS asks. Restart the app if prompted.
+6. Click TP in the menu bar > Start / Stop Session.
+
+EVERYDAY USE
+- The app is in the menu bar, not the Dock.
+- The runtime and downloaded models are stored in:
+  ~/Library/Application Support/AITeleprompter/
+- Quit through TP > Quit. To uninstall, delete AITeleprompter.app. Delete the folder above
+  separately if you also want to remove the downloaded runtime, models, and local history.
+
+LIMITATIONS
+- Intel Macs are not supported by this beta.
+- macOS warns because this beta has no Developer ID signature or Apple notarization. This is
+  a development beta; do not redistribute it publicly. A Developer ID certificate and
+  notarization are required for an ordinary drag-to-Applications release.
+- The current app transcribes system audio in English. Russian microphone transcription is an
+  experimental Draft Mode input; Russian system-audio transcription is not implemented.

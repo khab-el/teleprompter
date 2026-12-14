@@ -1,0 +1,28 @@
+{
+  "asr" : true,
+  "chunks_lost_in_transport" : 0,
+  "chunks_produced" : 393,
+  "chunks_received_by_runtime" : 393,
+  "chunks_without_connection" : 0,
+  "client_dropped_backpressure" : 0,
+  "errors" : [
+
+  ],
+  "final_latency_ms_p50" : 941.13654099999997,
+  "final_latency_ms_p95" : 1250.4612838000003,
+  "kill_after_s" : null,
+  "max_enqueue_us" : 3034.4160000000002,
+  "recovered_after_ms" : null,
+  "rtt_ms_max" : 4.578417,
+  "rtt_ms_p50" : 1.4506669999999999,
+  "rtt_ms_p95" : 3.4403207999999998,
+  "rtt_samples" : 75,
+  "runtime_final_latency_ms_p95" : 1249.8704500000001,
+  "runtime_restarts" : 0,
+  "runtime_rss_mb_first" : 915.21875,
+  "runtime_rss_mb_last" : 1332.3125,
+  "seconds" : 75,
+  "sequence_gaps_seen_by_runtime" : 0,
+  "session_starts" : 1,
+  "transcripts" : 13
+}

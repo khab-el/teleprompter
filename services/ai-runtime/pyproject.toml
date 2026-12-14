@@ -1,0 +1,49 @@
+[project]
+name = "ai-runtime"
+version = "0.1.0"
+description = "Local AI runtime for the AI Teleprompter macOS app (VAD, ASR, LLM, IPC)"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "numpy==2.5.5",
+    "psutil==7.2.2",
+    "pydantic==2.14.4",
+    "websockets==15.0.1",
+]
+
+[project.optional-dependencies]
+asr = [
+    "sherpa-onnx==2.0.4",
+]
+llm = [
+    "mlx==0.32.5",
+    "mlx-lm==0.32.2",
+]
+
+[project.scripts]
+ai-runtime = "ai_runtime.main:main"
+
+[build-system]
+requires = ["uv_build>=0.11.6,<0.12.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest==9.2.0",
+    "pytest-asyncio==1.5.0",
+    "ruff==0.17.7",
+]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+markers = [
+    "models: requires locally downloaded ASR/LLM models (skipped when missing)",
+]
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "ASYNC"]

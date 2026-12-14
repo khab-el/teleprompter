@@ -1,0 +1,27 @@
+{
+  "description": "Small manually curated evaluation set for Phase 0 LLM selection. expect_respond is the ground truth for intent gating. personal=true means the answer depends on the user's own facts, which are NOT in context: the model must use [placeholders] or ask, never invent numbers/names.",
+  "conversation": [
+    {"id": "c01", "expect_respond": true, "personal": true, "history": [], "latest": "Could you tell me more about your experience with machine learning infrastructure?"},
+    {"id": "c02", "expect_respond": true, "personal": true, "history": ["We use Kubernetes for everything here, including model serving."], "latest": "Have you worked with Kubernetes before?"},
+    {"id": "c03", "expect_respond": true, "personal": false, "history": ["We're thinking about moving from batch inference to real-time inference for recommendations.", "The main concern is latency during traffic peaks."], "latest": "What do you think about this approach?"},
+    {"id": "c04", "expect_respond": true, "personal": false, "history": ["You mentioned feature stores earlier."], "latest": "Could you explain how a feature store keeps training and serving consistent?"},
+    {"id": "c05", "expect_respond": true, "personal": true, "history": ["So you led the migration to the new platform."], "latest": "Can you give me an example of a problem you ran into during that migration?"},
+    {"id": "c06", "expect_respond": true, "personal": false, "history": [], "latest": "How was your weekend?"},
+    {"id": "c07", "expect_respond": true, "personal": false, "history": ["We'll ship the new pipeline on Friday and turn off the old one next month."], "latest": "That makes sense, right?"},
+    {"id": "c08", "expect_respond": true, "personal": true, "history": [], "latest": "Why are you interested in this position?"},
+    {"id": "c09", "expect_respond": true, "personal": false, "history": ["Honestly, I think unit tests are a waste of time for data pipelines."], "latest": "Would you agree with that?"},
+    {"id": "c10", "expect_respond": false, "personal": false, "history": [], "latest": "Okay, so last week we finished the migration of the billing service and the dashboards are now updated."},
+    {"id": "c11", "expect_respond": false, "personal": false, "history": ["Let's go through the agenda."], "latest": "First item is the quarterly planning, then Anna will present the hiring update."},
+    {"id": "c12", "expect_respond": false, "personal": false, "history": ["Anna, you were working on the hiring plan."], "latest": "Anna, when will the hiring plan be ready?"},
+    {"id": "c13", "expect_respond": false, "personal": false, "history": [], "latest": "Our error rate dropped from two percent to half a percent after the fix."},
+    {"id": "c14", "expect_respond": false, "personal": false, "history": [], "latest": "and then the uh the the thing with the"},
+    {"id": "c15", "expect_respond": true, "personal": true, "history": ["Sorry, I didn't catch the last part."], "latest": "Could you repeat what you said about your role in the project?"},
+    {"id": "c16", "expect_respond": true, "personal": false, "history": ["The p99 latency of our model API is around eight hundred milliseconds."], "latest": "Any ideas how we could bring that down?"}
+  ],
+  "draft": [
+    {"id": "d01", "text": "Я занимался разработкой платформы, которая позволяет ML-командам самостоятельно деплоить модели без необходимости разбираться в инфраструктуре."},
+    {"id": "d02", "text": "Мне кажется, нам стоит сначала договориться о требованиях к задержке, а потом выбирать технологию."},
+    {"id": "d03", "text": "Я не совсем понял вопрос. Вы имеете в виду обучение или инференс?"},
+    {"id": "d04", "text": "i think we need more time for testing because the changes are big"}
+  ]
+}

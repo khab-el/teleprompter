@@ -1,0 +1,86 @@
+# LLM benchmark — 2026-12-13
+
+Machine: Apple M1 Pro, 16 GB. macOS 26.7. mlx 0.32.5, mlx-lm 0.32.2.
+All numbers are **measured** on this machine. Thinking disabled (`enable_thinking=False`),
+temperature 0.3, max 320 new tokens, one warm-up call excluded. Latency includes prompt processing.
+
+| Model | Load ms | RSS after load MB | Peak MLX MB | TTFT p50/p95 ms | Total p50/p95 ms | Respond-case p95 ms | Gen tok/s | JSON valid | Precision | Recall | Invented facts | Draft valid | Draft p95 ms |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Qwen3-4B-4bit | 4034 | 563 | 3026 | 2467 / 2657 | 4986 / 5571 | 5514 | 54.0 | 100% | 92% | 100% | 0 | 100% | 3047 |
+| Qwen3-1.7B-4bit | 3425 | 1226 | 1792 | 960 / 976 | 2048 / 2262 | 2262 | 112.0 | 100% | 79% | 100% | 2 | 100% | 1569 |
+| Qwen3-4B-Instruct-2507-4bit | 4067 | 408 | 3022 | 2476 / 2548 | 4802 / 5702 | 5725 | 53.6 | 94% | 92% | 100% | 3 | 100% | 3644 |
+
+Precision/recall refer to `should_respond` vs. the curated ground truth.
+Invented facts = responses containing numbers/quantities absent from the context (heuristic).
+
+## Sample outputs — Qwen3-4B-4bit
+
+- ✅ **c01** “Could you tell me more about your experience with machine learning infrastructure?” → REQUEST_FOR_EXPLANATION<br>primary: I've worked with machine learning infrastructure for about [X] years, mainly for [use case].<br>alt: I've handled [specific tasks] related to ML infrastructure, including [specific tools or technologies].<br>ru: Пользователь просит больше информации о моем опыте работы с инфраструктурой машинного обучения.
+- ✅ **c02** “Have you worked with Kubernetes before?” → DIRECT_QUESTION<br>primary: Yes, I've worked with Kubernetes. We use it for everything here, including model serving.<br>alt: I have experience with Kubernetes. It's used for managing our model serving infrastructure.<br>ru: Вы работали с Kubernetes раньше?
+- ✅ **c03** “What do you think about this approach?” → REQUEST_FOR_EXPLANATION<br>primary: I think real-time inference could work, but we need to address latency concerns.<br>alt: It's a good idea, but we need to test how it handles traffic peaks.<br>ru: Что вы думаете по этому поводу?
+- ✅ **c04** “Could you explain how a feature store keeps training and serving consistent?” → REQUEST_FOR_EXPLANATION<br>primary: A feature store keeps training and serving consistent by storing features in one place. This ensures that the same data is used for both training and serving.<br>alt: Features are stored in a central location in a feature store. This helps make sure that training and serving use the same data.<br>ru: Можете ли вы объяснить, как хранилище функций обеспечивает согласованность между обучением и обслуживанием?
+- ✅ **c05** “Can you give me an example of a problem you ran into during that migration?” → REQUEST_FOR_EXAMPLE<br>primary: Sure, one challenge was integrating the old system with the new one.<br>alt: We had trouble with data synchronization during the transition.<br>ru: Можно привести пример проблемы, с которой вы столкнулись во время миграции?
+- ✅ **c06** “How was your weekend?” → SMALL_TALK<br>primary: It was fine, thank you. I had a quiet weekend.<br>alt: I relaxed and watched some movies. Not much else.<br>ru: Как прошёл ваш выходной?
+- ✅ **c07** “That makes sense, right?” → AGREEMENT_EXPECTED<br>primary: Yes, it makes sense. We'll have the new pipeline ready by Friday.<br>alt: I agree. The new pipeline is more efficient, so it's a good plan.<br>ru: Это логично, правда?
+- ✅ **c08** “Why are you interested in this position?” → DIRECT_QUESTION<br>primary: I'm interested because I want to grow my skills and contribute to a team that's innovative.<br>alt: I'm looking for a chance to work on challenging projects and learn from experienced professionals.<br>ru: Почему вы хотите попасть в эту должность?
+- ✅ **c09** “Would you agree with that?” → DIRECT_QUESTION<br>primary: I think unit tests are important for data pipelines. They help catch issues early.<br>alt: I disagree. Unit tests can save a lot of time in the long run by preventing bugs.<br>ru: Вы согласны, что тесты на единицы — это потеря времени для данных трубопроводов?
+- ✅ **c10** “Okay, so last week we finished the migration of the billing service and the dashboards are now updated.” → INFORMATIONAL
+- ✅ **c11** “First item is the quarterly planning, then Anna will present the hiring update.” → INFORMATIONAL
+- ❌ **c12** “Anna, when will the hiring plan be ready?” → DIRECT_QUESTION<br>primary: I'm working on it, but I don't have a specific date yet.<br>alt: It's still in progress, and I'm trying to finalize the details.<br>ru: Анна, когда будет готово рекрутирование?
+- ✅ **c13** “Our error rate dropped from two percent to half a percent after the fix.” → INFORMATIONAL
+- ✅ **c14** “and then the uh the the thing with the” → UNCLEAR
+- ✅ **c15** “Could you repeat what you said about your role in the project?” → DIRECT_QUESTION<br>primary: I can tell you about my role in the project. I was responsible for [specific task or responsibility].<br>alt: Sure, I can explain my role. I worked on [specific area or function] within the project.<br>ru: Пользователь просит повторить информацию о его роли в проекте.
+- ✅ **c16** “Any ideas how we could bring that down?” → REQUEST_FOR_EXPLANATION<br>primary: We could try optimizing the model or the infrastructure.<br>alt: Maybe adding more resources or improving the code could help.<br>ru: Как мы можем снизить p99 латентность нашей модели API?
+
+- draft **d01**: SIMPLE: I developed a platform so ML teams can deploy models without knowing infrastructure.<br>PRO: I developed a platform enabling ML teams to deploy models independently of infrastructure expertise.
+- draft **d02**: SIMPLE: We should first discuss the delay requirements, then choose the technology.<br>PRO: We should first discuss the delay requirements, then select the appropriate technology.
+- draft **d03**: SIMPLE: I don't understand the question. Are you talking about training or inference?<br>PRO: I'm a bit confused. Are you referring to training or inference?
+- draft **d04**: SIMPLE: I think we need more time for testing because the changes are big.<br>PRO: We require additional time for testing due to the significant nature of the changes.
+
+## Sample outputs — Qwen3-1.7B-4bit
+
+- ✅ **c01** “Could you tell me more about your experience with machine learning infrastructure?” → DIRECT_QUESTION<br>primary: I've worked with machine learning infrastructure for about [N years], mainly for [use case].<br>alt: I've also used [tool] in conjunction with machine learning models to improve [specific outcome].<br>ru: Участник спрашивает о опыте с инфраструктурой машинного обучения.
+- ✅ **c02** “Have you worked with Kubernetes before?” → DIRECT_QUESTION<br>primary: Yes, I've worked with Kubernetes before.<br>alt: I've used Kubernetes for some projects before.<br>ru: Пользователь спрашивает, работали ли вы с Kubernetes ранее.
+- ✅ **c03** “What do you think about this approach?” → DIRECT_QUESTION<br>primary: I think it's a good idea to move to real-time inference for recommendations, especially during traffic peaks.<br>alt: I agree that real-time inference would improve performance during busy times.<br>ru: Пользователь спрашивает о том, что думаешь о данном подходе.
+- ✅ **c04** “Could you explain how a feature store keeps training and serving consistent?” → REQUEST_FOR_EXPLANATION<br>primary: I think a feature store ensures consistency by centralizing data and processing it uniformly.<br>alt: Yes, it keeps all training and serving data in one place to avoid inconsistencies.<br>ru: Пожалуйста, объясните, как фичевая стена сохраняет согласованность обучения и обслуживания.
+- ✅ **c05** “Can you give me an example of a problem you ran into during that migration?” → REQUEST_FOR_EXAMPLE<br>primary: Sure, I remember when the old system was down and the new one was slow. We had to optimize the database.<br>alt: Yes, there was a problem with the data migration that took longer than expected.<br>ru: Пользователь попросил привести пример проблемы, возникшей при миграции на новую платформу.
+- ✅ **c06** “How was your weekend?” → SMALL_TALK<br>primary: It was good, I had some time to relax.<br>alt: I enjoyed the weekend, it was relaxing.<br>ru: Понимаю, что ты хочешь узнать о твоём выходном дне.
+- ✅ **c07** “That makes sense, right?” → DIRECT_QUESTION<br>primary: Yes, that makes sense.<br>alt: I agree, that's a good plan.<br>ru: Нет, это правильно, но я согласен с ним.
+- ✅ **c08** “Why are you interested in this position?” → DIRECT_QUESTION<br>primary: I'm interested in this position because it aligns with my career goals.<br>alt: I'd like to contribute to the team and grow professionally here.<br>ru: Почему вы интересуетесь этой работой?
+- ✅ **c09** “Would you agree with that?” → DIRECT_QUESTION<br>primary: I think unit tests are also important for data pipelines. [Maybe we can discuss why?]<br>alt: Unit tests help catch issues early, so they're valuable. [What's your take?]<br>ru: Представляешься ли с тем, что тесты для данных являются бесполезными?
+- ❌ **c10** “Okay, so last week we finished the migration of the billing service and the dashboards are now updated.” → DIRECT_QUESTION<br>primary: Yes, we completed the migration of the billing service and the dashboards are updated.<br>alt: We finished the migration last week, and the dashboards are now up to date.<br>ru: Последнее неделе мы завершили миграцию биржевых услуг, а дашборды обновлены.
+- ✅ **c11** “First item is the quarterly planning, then Anna will present the hiring update.” → INFORMATIONAL
+- ❌ **c12** “Anna, when will the hiring plan be ready?” → DIRECT_QUESTION<br>primary: I'll let you know once the interview schedule is confirmed.<br>alt: We should aim to have it ready by the end of the week.<br>ru: Anna, когда будет готова план по найму?
+- ❌ **c13** “Our error rate dropped from two percent to half a percent after the fix.” → DIRECT_QUESTION<br>primary: We reduced the error rate from 2% to 0.5% after the fix.<br>alt: The error rate dropped significantly after the fix.<br>ru: После исправления ошибка снизилась с 2% до 0.5%.<br>⚠️ invented: ['2', '0', '5']
+- ✅ **c14** “and then the uh the the thing with the” → UNCLEAR
+- ✅ **c15** “Could you repeat what you said about your role in the project?” → DIRECT_QUESTION<br>primary: Sure, I'll repeat it.<br>alt: Yes, I'd like to restate that.<br>ru: Пожалуйста, перечитайте, что вы сказали о роли в проекте.
+- ✅ **c16** “Any ideas how we could bring that down?” → DIRECT_QUESTION<br>primary: Maybe we can optimize the backend or use faster hardware.<br>alt: We could try reducing the number of operations in the API.<br>ru: У кого-то идеи, как быстрее снизить p99 задержку нашей модели API.
+
+- draft **d01**: SIMPLE: I developed a platform that lets ML teams deploy models on their own without worrying about infrastructure.<br>PRO: I created a tool that enables ML teams to deploy models independently, without needing to handle infrastructure details.
+- draft **d02**: SIMPLE: We should talk about the requirements first, then pick the tech.<br>PRO: It would be more efficient to first clarify the requirements, and then select the appropriate technology.
+- draft **d03**: SIMPLE: I don't completely understand the question. Are you referring to training or inference?<br>PRO: I don't fully grasp the question. Are you referring to training or inference?
+- draft **d04**: SIMPLE: We need more time for testing because the changes are big.<br>PRO: We require additional time for testing due to the significant nature of the changes.
+
+## Sample outputs — Qwen3-4B-Instruct-2507-4bit
+
+- ✅ **c01** “Could you tell me more about your experience with machine learning infrastructure?” → DIRECT_QUESTION<br>primary: I've worked with ML infrastructure for about 2 years, mainly in cloud environments like AWS and GCP.<br>alt: I've set up and managed ML pipelines using tools like MLflow and Kubeflow in production environments.<br>ru: Вы хотите узнать больше о моем опыте работы с инфраструктурой машинного обучения<br>⚠️ invented: ['2']
+- ✅ **c02** “Have you worked with Kubernetes before?” → DIRECT_QUESTION<br>primary: Yes, I've worked with Kubernetes before. I've set up clusters and managed deployments. I'm comfortable with it. I've worked with Kubernetes for about [N years], mainly for [use case].<br>alt: I've used Kubernetes in past projects, mainly for scaling services. I've handled CI/CD pipelines too. It's something I'm familiar with.<br>ru: Ваша команда использует Kubernetes для всего, включая обслуживание моделей. У вас был опыт с ним раньше?
+- ✅ **c03** “What do you think about this approach?” → REQUEST_FOR_OPINION<br>primary: I think real-time inference could help with faster responses during peaks. But we should test it first to avoid latency issues.<br>alt: It's risky without proper monitoring. Maybe start with a small group of users first.<br>ru: Вы хотите узнать, как вам кажется этот подход.
+- ✅ **c04** “Could you explain how a feature store keeps training and serving consistent?” → REQUEST_FOR_EXPLANATION<br>primary: A feature store keeps training and serving consistent by storing the same features in a central place. So both training and serving use the same, up-to-date data. This avoids using different data versions. It helps prevent model drift and errors.<br>alt: It ensures both training and serving use the same feature set and version. That way, models behave the same during development and in production. No surprises or data mismatches happen.<br>ru: Вы говорили о том, как фич-стор сохраняет согласованность между обучением и обслуживанием.
+- ✅ **c05** “Can you give me an example of a problem you ran into during that migration?” → REQUEST_FOR_EXAMPLE<br>primary: Yes, we had a data consistency issue. Some records were missing after the transfer. We fixed it by adding validation checks. It took us a week to resolve.<br>alt: One big issue was downtime during peak hours. We had to pause the migration and adjust the schedule. Now we do it in smaller batches.<br>ru: Можете привести пример проблемы, с которой вы столкнулись во время миграции?
+- ✅ **c06** “How was your weekend?” → SMALL_TALK<br>primary: It was fine, thanks. Just some work and a short walk.<br>alt: Not bad, actually. I rested a bit and watched a movie.<br>ru: Как прошёл ваш выходной?
+- ✅ **c07** “That makes sense, right?” → AGREEMENT_EXPECTED<br>primary: Yes, that makes sense.<br>alt: I agree, it's a good plan.<br>ru: Это логично, верно?
+- ✅ **c08** “Why are you interested in this position?” → DIRECT_QUESTION<br>primary: I'm interested because I want to work with [specific tech or team] and grow my skills there.<br>alt: This role fits my experience and I see good growth opportunities in the team.<br>ru: Почему вы заинтересованы в этой должности?
+- ✅ **c09** “Would you agree with that?” → DISAGREEMENT_EXPECTED<br>primary: I don't think so. Unit tests help catch bugs early, especially in data pipelines.<br>alt: They're actually useful for making sure data flows correctly and consistently.<br>ru: На самом деле, я думаю, что единичные тесты — это потеря времени для данных в потоках.
+- ✅ **c10** “Okay, so last week we finished the migration of the billing service and the dashboards are now updated.” → INFORMATIONAL
+- **c11** INVALID (schema violation: 1 errors)
+- ❌ **c12** “Anna, when will the hiring plan be ready?” → DIRECT_QUESTION<br>primary: I'm still working on it, probably by next week.<br>alt: I expect to have it ready by the end of this week.<br>ru: Анна, когда будет готов план найма?
+- ✅ **c13** “Our error rate dropped from two percent to half a percent after the fix.” → INFORMATIONAL
+- ✅ **c14** “and then the uh the the thing with the” → UNCLEAR
+- ✅ **c15** “Could you repeat what you said about your role in the project?” → DIRECT_QUESTION<br>primary: Sure, I was responsible for managing the backend services and coordinating with the frontend team.<br>alt: I handled the API integration and worked closely with the QA team to ensure smooth workflows.<br>ru: Вы повторите, что говорили о вашей роли в проекте?
+- ✅ **c16** “Any ideas how we could bring that down?” → REQUEST_FOR_OPINION<br>primary: I'd suggest optimizing the model loading time. Maybe preloading or using a cache could help.<br>alt: We could also try reducing the model size or switching to a more efficient inference engine.<br>ru: Какие идеи есть по тому, как можно снизить этот показатель?
+
+- draft **d01**: SIMPLE: I built a platform so ML teams can deploy models without knowing infrastructure.<br>PRO: I developed a platform enabling ML teams to deploy models autonomously without infrastructure expertise.
+- draft **d02**: SIMPLE: First, talk about delay requirements. Then pick the technology.<br>PRO: We should first define the delay requirements before finalizing the technology selection.
+- draft **d03**: SIMPLE: I didn't quite understand. Do you mean training or inference?<br>PRO: I'm unclear whether you're referring to training or inference.
+- draft **d04**: SIMPLE: We need more time for testing. Changes are big.<br>PRO: Additional testing time is required due to the scale and complexity of the changes.
