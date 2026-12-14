@@ -35,4 +35,5 @@ bind, and size limits.
 - Swift: shared fixtures (event registry, envelopes, binary frame byte-for-byte).
 - ipc-spike, 60 s real-time: 300/300 chunks, 0 gaps, RTT p50 1.8 ms / p95 4.1 ms;
   producer-thread `sendAudio` ≤ 0.5 ms after moving encoding to the client queue.
-- Pending: the SPEC's 30-minute stability run (`scripts/benchmark.sh ipc`).
+- 30-minute run with ASR: 9000/9000 chunks, 0 gaps, 0 errors, no reconnects (survived system
+  sleep/DarkWake cycles); latency tails disturbed by sleep — rerun on an idle machine.

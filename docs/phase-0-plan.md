@@ -13,7 +13,7 @@ Status legend: ✅ done & measured · 🟡 implemented, needs manual/interactive
 | — | Versioned protocol + shared fixtures + tests on both sides | ✅ | packages/contracts, 53 Python + 15 Swift tests |
 | SP-01 | ScreenCaptureKit system-audio capture (`SystemAudioCapture`, `sck-spike`) | 🟡 | captured local playback (afplay) incl. live ASR; restarts ~0.2 s; conferencing apps / devices pending |
 | SP-02 | Microphone capture (`MicrophoneCapture`, `mic-spike`, level meter, device-change restart) | 🟡 | built-in mic 48→16 kHz, 0 gaps; device switching pending |
-| SP-03 | Swift ↔ Python IPC (child process, token auth, binary audio, reconnect, restart) | ✅ | ipc-spike reports; 30-min run pending (`scripts/benchmark.sh ipc`) |
+| SP-03 | Swift ↔ Python IPC (child process, token auth, binary audio, reconnect, restart) | ✅ | ipc-spike reports incl. 30-min run (0 loss); latency tails to re-measure on an idle machine |
 | SP-04 | ASR benchmark (7 sherpa-onnx models, EN + RU, 60-min soak) | ✅ | benchmarks/reports/asr-*.md |
 | SP-05 | LLM benchmark (Qwen3 4B / 1.7B / 4B-Instruct-2507, MLX) | ✅ | benchmarks/reports/llm-*.md |
 | — | Initial macOS app (NSPanel overlay, hotkeys, menu bar, live transcript) | 🟡 | builds; overlay/focus behavior to verify manually |
@@ -54,7 +54,7 @@ App — `scripts/build_app.sh && open dist/AITeleprompter.app`
 Phase 1–2 (foundation + audio) are largely covered by the spike code; remaining:
 
 1. **Manual validation** of the checklist above; record results in docs/phase-0-report.md and ADR-0003/0004/0010.
-2. **30-minute IPC stability run** (SP-03 acceptance) and a 60-minute live session with real playback.
+2. Clean rerun of the 30-minute IPC run on AC power (`caffeinate -i`), and a 60-minute live session with real playback.
 3. **Re-measure LLM latency on a base M1 16 GB** (target hardware) — biggest open risk.
 4. Phase 3: preload ASR on `session.start`; transcript aggregation/dedup; `ConversationContext`
    (last 10 turns + summary); persistence (off by default); real-recording ASR dataset.

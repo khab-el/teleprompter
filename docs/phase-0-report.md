@@ -66,7 +66,14 @@ Draft Mode (4B, prefix cache): 100% valid, p95 3.0 s; outputs natural (see repor
 | 120 s WAV loop + ASR (Rishi, en-IN) | 600/600 chunks, 22 transcripts, speech end → final in Swift **p50 0.88 s / p95 1.00 s** |
 | 75 s **live system audio (SCK)** + ASR | 393/393 chunks, 13 transcripts, **p50 0.94 s / p95 1.25 s** |
 | SIGKILL of runtime at 20 s | restarted + session restored in **0.98 s**; 9 chunks (~1.8 s audio) lost, all counted |
-| 30 min WAV loop + ASR | see "30-minute stability run" below |
+| 30 min WAV loop + ASR (Samantha, en-US) | **9000/9000 chunks, 0 gaps, 0 errors, 0 reconnects, 354 transcripts**; RTT p50 2.0 ms / p95 9.6 ms / max 195 ms; final latency p50 0.93 s / p95 2.75 s — see note |
+
+Note on the 30-minute run: the Mac (on battery) went through system sleep / DarkWake cycles during
+the run (confirmed in `pmset -g log`), and Swift builds/tests ran concurrently for part of it. The
+monotonic clock pauses during sleep, so the run covered 30 min of *awake* time. Stability and loss
+results are valid (and show the connection survives sleep cycles); the latency tails (p95 2.75 s,
+85 ms worst `sendAudio`, runtime RSS paged down from 896 to 182 MB) are **not representative** —
+rerun on an idle machine on AC power (`caffeinate -i scripts/benchmark.sh ipc`).
 
 Producer-thread `sendAudio` cost: ≤ 0.5 ms typical after moving frame encoding off the capture thread
 (it was 5.5 ms with per-sample encoding); 3 ms outliers observed on the SCK callback queue.
@@ -128,6 +135,7 @@ ADR-0001…0012 written; key updates from measurements: ADR-0005 (ASR choice wit
 5. Addressee detection: all models answered a question addressed to "Anna" (false positive).
 6. Echo of the user's voice into system audio when using speakers (ADR-0011).
 7. Combined memory of ASR + LLM in one process not yet measured under load.
+9. 30-minute latency tails need a clean rerun (the run was disturbed by system sleep and concurrent builds).
 8. Packaging a relocatable Python runtime (Phase 8).
 
 ## Next implementation tasks

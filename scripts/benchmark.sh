@@ -20,7 +20,7 @@ llm() {
 ipc() {
   (cd "$ROOT/apps/macos" && make build >/dev/null)
   local bin="$ROOT/apps/macos/.build/debug/ipc-spike"
-  (cd "$ROOT/apps/macos" && "$bin" --seconds 1800 --report "$ROOT/benchmarks/reports/ipc-30min-$DATE.json")
+  (cd "$ROOT/apps/macos" && caffeinate -i "$bin" --seconds 1800 --report "$ROOT/benchmarks/reports/ipc-30min-$DATE.json")
   (cd "$ROOT/apps/macos" && "$bin" --seconds 60 --kill-after 20 --report "$ROOT/benchmarks/reports/ipc-crash-$DATE.json")
   (cd "$ROOT/apps/macos" && "$bin" --seconds 120 --asr \
      --wav-dir "$ROOT/benchmarks/audio/generated/english/Rishi-200" --report "$ROOT/benchmarks/reports/ipc-asr-$DATE.json")
