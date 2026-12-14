@@ -13,11 +13,11 @@
 
 | Target | Path | Notes |
 |---|---|---|
-| `TeleprompterCore` | `Sources/Core/{Contracts,Audio,Runtime,State}` | no UI; unit-tested |
-| `AITeleprompter` | `Sources/App/{App,Overlay,Hotkeys}` | menu-bar accessory app |
+| `TeleprompterCore` | `Sources/Core/{Contracts,Audio,Runtime,State,Settings}` | no UI; unit-tested |
+| `AITeleprompter` | `Sources/App/{App,Overlay,Hotkeys,Settings}` | menu-bar accessory app |
 | `SCKSpike`, `MicSpike`, `IPCSpike` | `Sources/Spikes/*` | Phase 0 validation tools |
 
-`Settings/` and `Persistence/` from the SPEC layout arrive with Phases 3/7.
+`Persistence/` from the SPEC layout arrives with Phase 7.
 
 ## Running the runtime by hand
 

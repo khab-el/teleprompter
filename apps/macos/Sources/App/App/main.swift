@@ -1,28 +1,66 @@
 import AppKit
+import Combine
 import SwiftUI
 import TeleprompterCore
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let model = AppModel()
-    private var panel: OverlayPanel!
+    private var overlay: OverlayController!
+    private var settings: SettingsWindowController!
     private var statusItem: NSStatusItem!
     private var hotkeys: HotkeyManager!
     private var historyItem: NSMenuItem!
     private var transcriptsItem: NSMenuItem!
+    /// Menu items whose title shows the current shortcut of an action.
+    private var shortcutItems: [(NSMenuItem, String, HotkeyAction)] = []
+    private var subscriptions: Set<AnyCancellable> = []
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        panel = OverlayPanel(rootView: OverlayView(model: model))
-        panel.orderFrontRegardless()
-        setupStatusItem()
+        overlay = OverlayController(model: model) { [weak self] in self?.settings.show() }
+        overlay.show()
         hotkeys = HotkeyManager { [weak self] action in
             Task { @MainActor in self?.handle(action) }
         }
-        hotkeys.registerDefaults()
-        if !hotkeys.failures.isEmpty {
-            model.banner = "Shortcut conflicts: \(hotkeys.failures.joined(separator: ", "))"
+        settings = SettingsWindowController(model: model) { [weak self] suspended in
+            guard let self else { return }
+            if suspended { hotkeys.unregisterHotkeys() } else { registerHotkeys() }
         }
+        setupStatusItem()
+        registerHotkeys()
+        model.$shortcuts.dropFirst().sink { [weak self] _ in
+            // Published values change before they are stored; read the new set on the next turn.
+            Task { @MainActor in self?.registerHotkeys() }
+        }.store(in: &subscriptions)
+        model.$state.sink { [weak self] state in self?.updateStatusTitle(state) }.store(in: &subscriptions)
         Task { await model.startRuntime() }
+    }
+
+    private func registerHotkeys() {
+        hotkeys.register(model.shortcuts)
+        model.hotkeyFailures = hotkeys.failures.mapValues(HotkeyManager.describe)
+        if !hotkeys.failures.isEmpty {
+            let list = hotkeys.failures.keys
+                .sorted { $0.rawValue < $1.rawValue }
+                .map { model.shortcuts[$0].label }
+                .joined(separator: ", ")
+            model.banner = "Shortcuts unavailable: \(list). Change them in Settings."
+        }
+    }
+
+    /// Menu-bar title doubles as a listening indicator (docs/permissions.md).
+    private func updateStatusTitle(_ state: AppState) {
+        let suffix: String
+        switch state {
+        case .idle: suffix = ""
+        case .initializing: suffix = " …"
+        case .listening, .transcribing, .thinking, .suggestionReady: suffix = " ●"
+        case .draftMode: suffix = " ✎"
+        case .paused: suffix = " ❚❚"
+        case .error: suffix = " ⚠"
+        }
+        statusItem.button?.title = "TP" + suffix
+        statusItem.button?.toolTip = "AI Teleprompter — \(state.rawValue)"
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -32,10 +70,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func handle(_ action: HotkeyAction) {
         switch action {
-        case .toggleOverlay: panel.toggle()
+        case .toggleOverlay: overlay.toggle()
         case .togglePause: model.togglePause()
         case .toggleDraft: Task { await model.toggleDraft() }
-        case .dismiss: model.dismiss()
+        case .dismiss: if !model.dismiss() { overlay.hide() }
         case .regenerate: model.regenerate()
         case .previousSuggestion: model.showPreviousSuggestion()
         case .nextSuggestion: model.showNextSuggestion()
@@ -46,13 +84,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         statusItem.button?.title = "TP"
         let menu = NSMenu()
+        menu.delegate = self
         menu.addItem(item("Start / Stop Session", #selector(toggleSession), "s"))
-        menu.addItem(item("Pause / Resume (⌥P)", #selector(togglePause), ""))
-        menu.addItem(item("Show / Hide Overlay (⌥Space)", #selector(toggleOverlay), ""))
-        menu.addItem(item("Compact Mode", #selector(toggleCompact), ""))
+        menu.addItem(shortcutItem("Pause / Resume", .togglePause, #selector(togglePause)))
+        menu.addItem(shortcutItem("Show / Hide Overlay", .toggleOverlay, #selector(toggleOverlay)))
+        compactItem = item("Compact Mode", #selector(toggleCompact), "")
+        menu.addItem(compactItem)
         menu.addItem(item("Clear Conversation", #selector(clearConversation), ""))
-        menu.addItem(item("Suggest Reply (⌥↩)", #selector(regenerate), ""))
+        menu.addItem(shortcutItem("Suggest Reply", .regenerate, #selector(regenerate)))
         menu.addItem(item("Your Name…", #selector(editUserName), ""))
+        menu.addItem(item("Settings…", #selector(openSettings), ","))
         menu.addItem(.separator())
         historyItem = item("Save Session History", #selector(toggleHistory), "")
         transcriptsItem = item("Save Transcripts in History", #selector(toggleTranscripts), "")
@@ -65,6 +106,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         for value in [1.0, 0.85, 0.7, 0.5] {
             let i = item("\(Int(value * 100))%", #selector(setOpacity(_:)), "")
             i.representedObject = value
+            opacityItems.append(i)
             sub.addItem(i)
         }
         opacity.submenu = sub
@@ -74,6 +116,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusItem.menu = menu
     }
 
+    private var compactItem: NSMenuItem!
+
+    private func shortcutItem(_ title: String, _ hotkey: HotkeyAction, _ action: Selector) -> NSMenuItem {
+        let i = item(title, action, "")
+        shortcutItems.append((i, title, hotkey))
+        return i
+    }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        for (menuItem, title, action) in shortcutItems {
+            menuItem.title = "\(title) (\(model.shortcuts[action].label))"
+        }
+        compactItem.state = model.compact ? .on : .off
+        opacityItems.forEach { $0.state = abs(($0.representedObject as? Double ?? 0) - model.opacity) < 0.01 ? .on : .off }
+    }
+
+    private var opacityItems: [NSMenuItem] = []
+
     private func item(_ title: String, _ action: Selector, _ key: String) -> NSMenuItem {
         let i = NSMenuItem(title: title, action: action, keyEquivalent: key)
         i.target = self
@@ -82,7 +142,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func toggleSession() { Task { await model.toggleSession() } }
     @objc private func togglePause() { model.togglePause() }
-    @objc private func toggleOverlay() { panel.toggle() }
+    @objc private func toggleOverlay() { overlay.toggle() }
+    @objc private func openSettings() { settings.show() }
     @objc private func toggleCompact() { model.toggleCompact() }
     @objc private func setOpacity(_ sender: NSMenuItem) { model.setOpacity(sender.representedObject as? Double ?? 1) }
     @objc private func quit() { NSApp.terminate(nil) }

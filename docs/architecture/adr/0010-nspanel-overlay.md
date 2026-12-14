@@ -12,6 +12,11 @@
 `NSHostingView`, `sharingType = .none`. The app is an accessory (`LSUIElement`). Global shortcuts
 use Carbon `RegisterEventHotKey` (no Accessibility permission; conflicts reported).
 
+Phase 5: shortcuts are user-configurable (`ShortcutSet`, Settings window); compact and full modes
+keep separate autosaved frames; the frame is refit onto an existing display on launch and on
+display changes (`OverlayGeometry`); opacity is applied to the whole panel via `alphaValue`.
+See [phase-5-report](../../phase-5-report.md).
+
 ## Open questions (Phase 0 checklist)
 
 - Does the panel stay above full-screen Zoom/Teams windows and Keynote presenter mode?

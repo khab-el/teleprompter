@@ -67,6 +67,8 @@ public struct SuggestionDeck: Equatable, Sendable {
     public var displayed: SuggestionSnapshot? { index.map { items[$0] } }
     public var position: (current: Int, total: Int)? { index.map { ($0 + 1, items.count) } }
     public var pendingCount: Int { index.map { items.count - 1 - $0 } ?? items.count }
+    /// Something occupies the suggestion area that ⌥⎋ can clear.
+    public var hasVisibleContent: Bool { index != nil || generating != nil || lastManualFailure != nil }
 
     /// Streamed primary response, when it may already take the displayed suggestion's place.
     public func visibleStream(now: TimeInterval) -> String? {

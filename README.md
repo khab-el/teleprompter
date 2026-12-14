@@ -41,9 +41,14 @@ When someone asks you a question, **SUGGESTED RESPONSE** shows a reply you can s
 in Russian (СМЫСЛ), an alternative and a phrase to buy time. The reply streams in about a second
 after the question ends; the full suggestion takes 3–5 s. `[Brackets]` mark details only you know
 (fill them in while speaking). Shortcuts: ⌥↩ suggest a reply now (also for statements),
-⌥↑/⌥↓ previous/next suggestion, ⌥⎋ dismiss. Set **TP → Your Name…** so that questions addressed
+⌥↑/⌥↓ previous/next suggestion, ⌥⎋ dismiss (hides the overlay when nothing is shown), ⌥Space
+show/hide the overlay. Set **TP → Your Name…** so that questions addressed
 to you by name still get a suggestion (questions addressed to other people by name are skipped).
 The language model loads in about 8 s when the first session starts.
+
+**TP → Settings…** (⌘,) changes the global shortcuts, overlay opacity and compact mode. The dots in
+the overlay header show RT (runtime), ASR, LLM and AUD (system audio) status — hover for details;
+the menu-bar title shows `TP ●` while listening.
 
 ## Share a beta build
 

@@ -7,8 +7,9 @@ import TeleprompterCore
 @MainActor
 final class AppModel: ObservableObject {
     @Published private(set) var state: AppState = .idle
-    @Published var runtimeStatus = "runtime: stopped"
-    @Published var captureStatus = "capture: off"
+    @Published private(set) var health = RuntimeHealth()
+    /// First-launch installer progress; nil once the runtime is being launched.
+    @Published private(set) var setupStatus: String?
     @Published var banner: String?
     @Published var partialRemote: String?
     @Published var partialLocal: String?
@@ -19,8 +20,13 @@ final class AppModel: ObservableObject {
     @Published var userName = UserDefaults.standard.string(forKey: "userName") ?? ""
     @Published var persistHistory = UserDefaults.standard.bool(forKey: "persistHistory")
     @Published var persistTranscripts = UserDefaults.standard.bool(forKey: "persistTranscripts")
-    @Published var opacity: Double = UserDefaults.standard.object(forKey: "overlayOpacity") as? Double ?? 1.0
-    @Published var compact = UserDefaults.standard.bool(forKey: "overlayCompact")
+    @Published private(set) var opacity: Double = AppModel.clampOpacity(
+        UserDefaults.standard.object(forKey: "overlayOpacity") as? Double ?? 1.0
+    )
+    @Published private(set) var compact = UserDefaults.standard.bool(forKey: "overlayCompact")
+    @Published private(set) var shortcuts = ShortcutSet.decode(UserDefaults.standard.data(forKey: "shortcuts"))
+    /// Shortcuts the system refused (e.g. taken by another app), with a readable reason.
+    @Published var hotkeyFailures: [HotkeyAction: String] = [:]
 
     private var machine = AppStateMachine()
     private var supervisor: RuntimeSupervisor?
@@ -47,20 +53,21 @@ final class AppModel: ObservableObject {
         if let resources = Bundle.main.resourceURL,
            FileManager.default.fileExists(atPath: resources.appendingPathComponent("runtime-src/pyproject.toml").path)
         {
-            runtimeStatus = "Preparing first launch…"
+            setupStatus = "Preparing first launch…"
             banner = "First launch needs an internet connection to install the local runtime and download several GB of models. This can take a while."
             do {
                 guard let config = try await BundledRuntimeInstaller.prepare(progress: { [weak self] line in
                     Task { @MainActor in
-                        self?.runtimeStatus = String(line.suffix(48))
+                        self?.setupStatus = String(line.suffix(64))
                     }
                 }) else {
                     throw RuntimeInstallError.bundleIncomplete
                 }
                 banner = nil
+                setupStatus = nil
                 await startRuntime(using: config)
             } catch {
-                runtimeStatus = "Setup failed"
+                setupStatus = "Setup failed — quit and reopen the app to retry"
                 banner = "First-run setup failed: \(error.localizedDescription)"
             }
             return
@@ -95,16 +102,11 @@ final class AppModel: ObservableObject {
     }
 
     private func handleRuntimeState(_ s: RuntimeConnectionState) {
+        health.apply(s)
         switch s {
-        case .stopped: runtimeStatus = "runtime: stopped"
-        case .starting: runtimeStatus = "runtime: starting"
-        case .connected(let pid, let port): runtimeStatus = "runtime: pid \(pid) :\(port)"
-        case .restarting(let attempt, _):
-            runtimeStatus = "runtime: restarting (\(attempt))"
-            send(.runtimeLost)
-        case .failed(let reason):
-            runtimeStatus = "runtime: failed"
-            send(.fatalError(reason))
+        case .restarting: send(.runtimeLost)
+        case .failed(let reason): send(.fatalError(reason))
+        default: break
         }
     }
 
@@ -152,15 +154,12 @@ final class AppModel: ObservableObject {
         case .historyDeleted:
             banner = "History deleted (\(e.payload["deleted"]?.doubleValue.map { Int($0) } ?? 0) sessions)"
         case .runtimeError:
+            health.apply(e)
             banner = e.error.map { "\($0.code): \($0.message)" }
-        case .modelLoading: runtimeStatus = "loading \(modelKind(e))…"
-        case .modelReady: runtimeStatus = "\(modelKind(e)) ready"
+        case .modelLoading, .modelReady, .modelUnloaded:
+            health.apply(e)
         default: break
         }
-    }
-
-    private func modelKind(_ e: Envelope) -> String {
-        e.payload["kind"]?.stringValue == "llm" ? "LLM" : "ASR"
     }
 
     private func tick() -> TimeInterval {
@@ -215,7 +214,7 @@ final class AppModel: ObservableObject {
         let chunker = AudioChunker(source: .remote, sessionId: sid) { chunk in supervisor.sendAudio(chunk) }
         remoteChunker = chunker
         let capture = SystemAudioCapture { buffer, ts in chunker.append(buffer, timestampNs: ts) }
-        capture.onEvent = { [weak self] event in Task { @MainActor in self?.captureStatus = "system audio: \(event)" } }
+        capture.onEvent = { [weak self] event in Task { @MainActor in self?.health.apply(event) } }
         systemCapture = capture
         do {
             try await capture.start()
@@ -239,7 +238,8 @@ final class AppModel: ObservableObject {
         clock = nil
         suggestions.stopGenerating()
         clearPartials()
-        captureStatus = "capture: off"
+        health.apply(CaptureEvent.stopped(source: .remote))
+        health.microphone = .off
         send(.sessionStopped)
     }
 
@@ -254,7 +254,7 @@ final class AppModel: ObservableObject {
         send(.pauseToggled)
         // Pause is immediate: the runtime discards audio for inactive sources.
         supervisor.setSource(.remote, active: !pausing)
-        captureStatus = pausing ? "capture: PAUSED" : "capture: listening"
+        health.setSystemAudioPaused(pausing)
     }
 
     func toggleDraft() async {
@@ -268,10 +268,13 @@ final class AppModel: ObservableObject {
             do {
                 try await mic.start()
                 supervisor.setSource(.local, active: true)
+                health.microphone = .listening
             } catch {
                 banner = "Microphone unavailable: \(error)"
+                health.microphone = .unavailable("\(error)")
             }
         } else {
+            health.microphone = .off
             micCapture?.stop()
             localChunker?.flush()
             supervisor.setSource(.local, active: false)
@@ -304,16 +307,39 @@ final class AppModel: ObservableObject {
         supervisor?.send(.client(.historyClear))
     }
 
-    func dismiss() {
+    /// ⌥⎋ (SPEC §4): clears the current suggestion or message; returns false when there was nothing
+    /// to clear, so the caller hides the overlay instead.
+    @discardableResult
+    func dismiss() -> Bool {
+        guard suggestions.hasVisibleContent || banner != nil else { return false }
         send(.dismissSuggestion)
         banner = nil
         suggestions.dismiss()
         if let sid = sessionId { supervisor?.send(.client(.suggestionDismiss, sessionId: sid)) }
+        return true
+    }
+
+    // MARK: Overlay & shortcuts
+
+    static let opacityRange = 0.3...1.0
+
+    private static func clampOpacity(_ value: Double) -> Double {
+        min(max(value, opacityRange.lowerBound), opacityRange.upperBound)
     }
 
     func setOpacity(_ value: Double) {
-        opacity = value
-        UserDefaults.standard.set(value, forKey: "overlayOpacity")
+        opacity = Self.clampOpacity(value)
+        UserDefaults.standard.set(opacity, forKey: "overlayOpacity")
+    }
+
+    func setShortcut(_ shortcut: Shortcut, for action: HotkeyAction) throws(ShortcutSet.UpdateError) {
+        try shortcuts.set(shortcut, for: action)
+        UserDefaults.standard.set(shortcuts.encoded(), forKey: "shortcuts")
+    }
+
+    func resetShortcuts() {
+        shortcuts = .defaults
+        UserDefaults.standard.removeObject(forKey: "shortcuts")
     }
 
     func toggleCompact() {

@@ -33,7 +33,7 @@
 - No raw audio is written to disk; queues are cleared on session stop.
 - Logs are JSON on stderr with no transcript text/audio/tokens; metrics carry counts and timings only.
 - Pause (⌥P) immediately marks the source inactive; the runtime discards its audio.
-- Listening state is always visible in the overlay status line.
+- Listening state is always visible in the overlay status line and in the menu-bar title (`TP ●`).
 - Session history is **off by default** (menu: "Save Session History", "Save Transcripts in History").
   With history off, no database file is created. The runtime discards the session context on stop;
   the overlay keeps the finalized transcript in memory until a new session, **Clear Conversation**,

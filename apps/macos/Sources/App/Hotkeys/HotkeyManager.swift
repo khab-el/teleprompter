@@ -1,40 +1,6 @@
 import Carbon.HIToolbox
 import Foundation
-
-enum HotkeyAction: UInt32, CaseIterable {
-    case toggleOverlay = 1
-    case toggleDraft
-    case regenerate
-    case togglePause
-    case previousSuggestion
-    case nextSuggestion
-    case dismiss
-
-    /// Defaults from SPEC §4 (all with Option).
-    var defaultKeyCode: Int {
-        switch self {
-        case .toggleOverlay: return kVK_Space
-        case .toggleDraft: return kVK_ANSI_D
-        case .regenerate: return kVK_Return
-        case .togglePause: return kVK_ANSI_P
-        case .previousSuggestion: return kVK_UpArrow
-        case .nextSuggestion: return kVK_DownArrow
-        case .dismiss: return kVK_Escape
-        }
-    }
-
-    var label: String {
-        switch self {
-        case .toggleOverlay: return "⌥Space"
-        case .toggleDraft: return "⌥D"
-        case .regenerate: return "⌥↩"
-        case .togglePause: return "⌥P"
-        case .previousSuggestion: return "⌥↑"
-        case .nextSuggestion: return "⌥↓"
-        case .dismiss: return "⌥⎋"
-        }
-    }
-}
+import TeleprompterCore
 
 /// Global shortcuts via Carbon RegisterEventHotKey: works while other apps are
 /// active, needs no Accessibility permission and only lives as long as this process.
@@ -42,37 +8,61 @@ final class HotkeyManager {
     private var refs: [EventHotKeyRef] = []
     private var handlerRef: EventHandlerRef?
     private let handler: (HotkeyAction) -> Void
-    private(set) var failures: [String] = []
+    /// Actions whose shortcut could not be registered, with the Carbon status.
+    private(set) var failures: [HotkeyAction: OSStatus] = [:]
 
     init(handler: @escaping (HotkeyAction) -> Void) {
         self.handler = handler
     }
 
-    func registerDefaults() {
+    /// Replaces all registrations with `shortcuts`.
+    func register(_ shortcuts: ShortcutSet) {
         installHandler()
+        unregisterHotkeys()
+        failures = [:]
         for action in HotkeyAction.allCases {
+            let shortcut = shortcuts[action]
             var ref: EventHotKeyRef?
             let id = EventHotKeyID(signature: OSType(0x5450_524D), id: action.rawValue)  // 'TPRM'
             let status = RegisterEventHotKey(
-                UInt32(action.defaultKeyCode), UInt32(optionKey), id, GetApplicationEventTarget(), 0, &ref
+                UInt32(shortcut.keyCode), Self.carbonModifiers(shortcut.modifiers), id, GetApplicationEventTarget(), 0, &ref
             )
             if status == noErr, let ref {
                 refs.append(ref)
             } else {
                 // eventHotKeyExistsErr (-9878) means another app already owns the combination.
-                failures.append("\(action.label) (status \(status))")
+                failures[action] = status
             }
         }
     }
 
-    func unregisterAll() {
+    /// Suspends shortcuts (e.g. while recording a new one) without removing the event handler.
+    func unregisterHotkeys() {
         refs.forEach { UnregisterEventHotKey($0) }
         refs.removeAll()
+    }
+
+    func unregisterAll() {
+        unregisterHotkeys()
         if let handlerRef { RemoveEventHandler(handlerRef) }
         handlerRef = nil
     }
 
+    static func describe(_ status: OSStatus) -> String {
+        status == OSStatus(eventHotKeyExistsErr) ? "taken by another app" : "unavailable (status \(status))"
+    }
+
+    private static func carbonModifiers(_ modifiers: ShortcutModifiers) -> UInt32 {
+        var flags = 0
+        if modifiers.contains(.command) { flags |= cmdKey }
+        if modifiers.contains(.option) { flags |= optionKey }
+        if modifiers.contains(.control) { flags |= controlKey }
+        if modifiers.contains(.shift) { flags |= shiftKey }
+        return UInt32(flags)
+    }
+
     private func installHandler() {
+        guard handlerRef == nil else { return }
         var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
         let context = Unmanaged.passUnretained(self).toOpaque()
         InstallEventHandler(GetApplicationEventTarget(), { _, event, context in

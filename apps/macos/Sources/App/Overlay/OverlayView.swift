@@ -3,14 +3,23 @@ import TeleprompterCore
 
 struct OverlayView: View {
     @ObservedObject var model: AppModel
+    let onHide: () -> Void
+    let onOpenSettings: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack {
+            HStack(spacing: 6) {
                 Circle().fill(statusColor).frame(width: 8, height: 8)
-                Text(model.state.rawValue).font(.caption.monospaced().bold())
+                Text(model.state.rawValue).font(.caption.monospaced().bold()).lineLimit(1)
                 Spacer()
-                Text(model.runtimeStatus).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                StatusIndicators(health: model.health)
+                headerButton(model.compact ? "rectangle.expand.vertical" : "rectangle.compress.vertical",
+                             help: model.compact ? "Full mode" : "Compact mode") { model.toggleCompact() }
+                headerButton("gearshape", help: "Settings") { onOpenSettings() }
+                headerButton("eye.slash", help: "Hide overlay (\(key(.toggleOverlay)) shows it again)") { onHide() }
+            }
+            if let setup = model.setupStatus {
+                Text(setup).font(.caption2.monospaced()).foregroundStyle(.secondary).lineLimit(1)
             }
             if let banner = model.banner {
                 Text(banner).font(.caption).foregroundStyle(.orange).lineLimit(3)
@@ -24,12 +33,20 @@ struct OverlayView: View {
             Divider()
             suggestion
                 .fixedSize(horizontal: false, vertical: true)
-            Text(model.captureStatus).font(.caption2).foregroundStyle(.secondary)
         }
         .font(.system(size: 13))
         .padding(14)
-        .frame(minWidth: 280, minHeight: 160, alignment: .topLeading)
-        .opacity(model.opacity)
+        .frame(minWidth: 320, minHeight: 100, alignment: .topLeading)
+    }
+
+    private func key(_ action: HotkeyAction) -> String { model.shortcuts[action].label }
+
+    private func headerButton(_ symbol: String, help: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) { Image(systemName: symbol) }
+            .buttonStyle(.borderless)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .help(help)
     }
 
     @ViewBuilder
@@ -45,7 +62,7 @@ struct OverlayView: View {
                 }
                 Spacer()
                 if deck.pendingCount > 0, deck.displayed != nil {
-                    Text("NEW ⌥↓").font(.caption2.bold()).foregroundStyle(.blue)
+                    Text("NEW \(key(.nextSuggestion))").font(.caption2.bold()).foregroundStyle(.blue)
                 }
                 if let position = deck.position {
                     Text("\(position.current)/\(position.total)").font(.caption2.monospaced()).foregroundStyle(.secondary)
@@ -58,13 +75,13 @@ struct OverlayView: View {
             } else if let failure = deck.lastManualFailure {
                 Text(failureText(failure)).foregroundStyle(.secondary)
             } else {
-                Text(model.state == .idle ? "Start a session from the TP menu." : "Questions to you get a suggested reply here. ⌥↩ asks for one now.")
+                Text(model.state == .idle ? "Start a session from the TP menu." : "Questions to you get a suggested reply here. \(key(.regenerate)) asks for one now.")
                     .font(.caption).foregroundStyle(.tertiary)
             }
             HStack(spacing: 8) {
-                Button("Regenerate ⌥↩") { model.regenerate() }
-                Button("Next ⌥↓") { model.showNextSuggestion() }.disabled(deck.pendingCount == 0)
-                Button(model.state == .paused ? "Resume ⌥P" : "Pause ⌥P") { model.togglePause() }
+                Button("Regenerate \(key(.regenerate))") { model.regenerate() }
+                Button("Next \(key(.nextSuggestion))") { model.showNextSuggestion() }.disabled(deck.pendingCount == 0)
+                Button("\(model.state == .paused ? "Resume" : "Pause") \(key(.togglePause))") { model.togglePause() }
             }
             .buttonStyle(.borderless)
             .font(.caption2)
@@ -104,8 +121,8 @@ struct OverlayView: View {
         switch reason {
         case "not_needed": return "No reply seems needed here."
         case "no_utterance": return "Nothing to reply to yet."
-        case "timeout": return "The model took too long. Try ⌥↩ again."
-        default: return "Couldn't generate a suggestion. Try ⌥↩ again."
+        case "timeout": return "The model took too long. Try \(key(.regenerate)) again."
+        default: return "Couldn't generate a suggestion. Try \(key(.regenerate)) again."
         }
     }
 
@@ -158,6 +175,60 @@ struct OverlayView: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title).font(.caption2.bold()).foregroundStyle(.secondary)
             content()
+        }
+    }
+}
+
+/// Compact per-component health dots: runtime, speech recognition, language model, system audio.
+private struct StatusIndicators: View {
+    let health: RuntimeHealth
+
+    var body: some View {
+        HStack(spacing: 6) {
+            dot("RT", link)
+            dot("ASR", component(health.asr, "speech recognition"))
+            dot("LLM", component(health.llm, "reply suggestions"))
+            dot("AUD", capture(health.systemAudio, "system audio"))
+            if health.microphone != .off {
+                dot("MIC", capture(health.microphone, "microphone"))
+            }
+        }
+    }
+
+    private func dot(_ label: String, _ status: (color: Color, help: String)) -> some View {
+        HStack(spacing: 2) {
+            Circle().fill(status.color).frame(width: 6, height: 6)
+            Text(label).font(.system(size: 9, weight: .semibold).monospaced()).foregroundStyle(.secondary)
+        }
+        .help(status.help)
+    }
+
+    private var link: (color: Color, help: String) {
+        switch health.link {
+        case .stopped: return (.gray, "Runtime stopped")
+        case .starting: return (.yellow, "Runtime starting")
+        case .connected: return (.green, "Runtime connected")
+        case .restarting(let attempt): return (.orange, "Runtime restarting (attempt \(attempt))")
+        case .failed: return (.red, "Runtime failed")
+        }
+    }
+
+    private func component(_ state: RuntimeHealth.Component, _ name: String) -> (color: Color, help: String) {
+        switch state {
+        case .idle: return (.gray, "Model for \(name) not loaded yet (loads when a session starts)")
+        case .loading: return (.yellow, "Loading model for \(name)…")
+        case .ready: return (.green, "Model for \(name) ready")
+        case .unavailable(let reason): return (.red, "Model for \(name) unavailable: \(reason)")
+        }
+    }
+
+    private func capture(_ state: RuntimeHealth.Capture, _ name: String) -> (color: Color, help: String) {
+        switch state {
+        case .off: return (.gray, "Capturing \(name): off")
+        case .listening: return (.green, "Capturing \(name)")
+        case .paused: return (.yellow, "Capturing \(name): paused")
+        case .reconnecting: return (.orange, "Capturing \(name): reconnecting…")
+        case .unavailable(let reason): return (.red, "Capturing \(name) failed: \(reason)")
         }
     }
 }
